@@ -8,4 +8,7 @@ static/
 .env.*
 remote-agent/node_modules/
 remote-agent/dist/
+remote-agent/pnpm-lock.yaml
+ROADMAP.md
+project_state.md
 .*
