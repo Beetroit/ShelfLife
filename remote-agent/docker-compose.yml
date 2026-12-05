@@ -1,0 +1,12 @@
+services:
+  shelflife-agent:
+    build: .
+    container_name: shelflife-a2a-commander
+    restart: always
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      PORT: "8787"
+      FORGE_APP_ID: "ari:cloud:ecosystem::app/ca60d385-64f2-4265-98cd-c742e2fa0d7c"
+      FORGE_BRIDGE_URL: "${FORGE_BRIDGE_URL}"
+      SHELFLIFE_A2A_SECRET: "${SHELFLIFE_A2A_SECRET}"

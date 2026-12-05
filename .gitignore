@@ -6,4 +6,6 @@ static/
 *.tsbuildinfo
 .env
 .env.*
+remote-agent/node_modules/
+remote-agent/dist/
 .*

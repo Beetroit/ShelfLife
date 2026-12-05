@@ -60,6 +60,11 @@ modules:
       urlFormat: v2
       response:
         type: dynamic
+    - key: a2a-bridge-wt
+      function: a2a-bridge-fn
+      urlFormat: v2
+      response:
+        type: dynamic
 
   graph:connector:
     - key: shelflife-connector
@@ -137,6 +142,30 @@ modules:
         - rank-rescue-options
         - check-release-gate
         - record-qp-disposition
+
+  rovo:agentConnector:
+    - key: shelflife-commander
+      name: ShelfLife Commander
+      description: Assignable cold-chain excursion commander over A2A 1.0.
+      productContexts:
+        - jira
+      protocols:
+        agent2Agent:
+          version: "1.0"
+          jsonRpcTransport:
+            endpoint: a2a-endpoint
+            streaming: true
+
+  endpoint:
+    - key: a2a-endpoint
+      remote: shelflife-agent
+      route:
+        path: /a2a/json-rpc
+      auth:
+        appSystemToken:
+          enabled: true
+        appUserToken:
+          enabled: true
 
   action:
     - key: get-batch-thermal-state
@@ -240,6 +269,8 @@ modules:
       handler: index.releaseGuardTrigger
     - key: webtrigger-fn
       handler: index.telemetryWebtrigger
+    - key: a2a-bridge-fn
+      handler: index.a2aBridgeWebtrigger
     - key: fn-conn-change
       handler: index.connectorOnConnectionChange
     - key: fn-conn-validate
@@ -290,3 +321,9 @@ permissions:
     - read:graph:user:atlassian
     - read:graph:goal:atlassian
     - read:graph:document:external
+
+remotes:
+  - key: shelflife-agent
+    baseUrl: https://agent.ckellz.dev
+    operations:
+      - compute
