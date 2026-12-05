@@ -3,20 +3,252 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ShelfLife — Cold-Chain Thermal Stability &amp; Excursion Command Center</title>
+  <title>ShelfLife — Cold-Chain Telemetry Simulator &amp; Connector Portal</title>
+  <link rel="icon" href="/icon-light.svg" type="image/svg+xml" />
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; background: #0b1220; color: #e2e8f0; margin: 0; padding: 3rem 1.5rem; }
-    main { max-width: 720px; margin: 0 auto; }
-    h1 { color: #579dff; margin-bottom: 0.5rem; }
-    p { line-height: 1.6; color: #cbd5e1; }
-    .badge { display: inline-block; padding: 0.25rem 0.6rem; border-radius: 6px; background: #1d3a66; color: #9cc3ff; font-size: 0.85rem; }
+    :root {
+      color-scheme: dark;
+      --bg: #081120;
+      --card: #0f1b31;
+      --card-2: #14233f;
+      --border: #253a63;
+      --text: #e6edf8;
+      --muted: #98abc9;
+      --brand: #388bff;
+      --danger: #f87168;
+      --ok: #4bce97;
+      --warn: #f5cd47;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: radial-gradient(circle at top right, #13284d 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 28px 16px 48px;
+      line-height: 1.5;
+    }
+    main { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand img { width: 40px; height: 40px; }
+    h1 { margin: 0; font-size: 20px; }
+    .sub { color: var(--muted); font-size: 13px; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+    .tab-btn {
+      background: var(--card-2); color: var(--muted); border: 1px solid var(--border);
+      padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px;
+    }
+    .tab-btn[aria-selected="true"] { background: var(--brand); color: #fff; border-color: var(--brand); }
+    .panel { display: none; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+    .panel.active { display: flex; flex-direction: column; gap: 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .box { background: var(--card-2); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+    input, select {
+      width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border);
+      background: #091324; color: var(--text); font-size: 13px;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .btn {
+      border: 1px solid var(--border); background: var(--card-2); color: var(--text);
+      padding: 10px 16px; border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 13px;
+    }
+    .btn-primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+    .btn-danger { background: #c9372c; border-color: #c9372c; color: #fff; }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .temp-readout { font-size: 38px; font-weight: 800; font-family: ui-monospace, monospace; }
+    pre {
+      background: #070e1b; border: 1px solid var(--border); border-radius: 8px; padding: 12px;
+      overflow-x: auto; font-size: 12px; color: #b8d4ff; margin: 0;
+    }
+    code { font-family: ui-monospace, monospace; color: #9cc3ff; }
+    .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .pill-ok { background: rgba(75,206,151,0.16); color: var(--ok); }
+    .pill-danger { background: rgba(248,113,104,0.18); color: var(--danger); }
   </style>
 </head>
 <body>
   <main>
-    <span class="badge">Codegeist 2026 · ShelfLife</span>
-    <h1>ShelfLife External Telemetry &amp; Connector Portal</h1>
-    <p>Phase 0 placeholder for <strong>shelflife.ckellz.dev</strong>. Hosts Teamwork Graph Connector icons, connector documentation, and the interactive cold-chain IoT excursion simulator (Phase 6).</p>
+    <header>
+      <div class="brand">
+        <img src="/icon-dark.svg" alt="ShelfLife Logo" />
+        <div>
+          <h1>ShelfLife Cold-Chain Telemetry &amp; Connector Portal</h1>
+          <div class="sub">External IoT Reefer Simulator · Teamwork Graph Connector Docs · Zero-PHI Compliance</div>
+        </div>
+      </div>
+      <div class="tabs" role="tablist">
+        <button class="tab-btn" role="tab" aria-selected="true" data-tab="sim">IoT Reefer Simulator</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="docs">TWG Connector Docs</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="arch">Architecture &amp; MCP</button>
+      </div>
+    </header>
+
+    <section id="tab-sim" class="panel active">
+      <div class="box">
+        <label for="webhookUrl">Forge Telemetry Webtrigger URL (copied from ShelfLife Command Tower)</label>
+        <input id="webhookUrl" type="url" placeholder="https://.../x1/..." />
+      </div>
+
+      <div class="grid">
+        <div class="box" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="row" style="justify-content:space-between;">
+            <strong>Reefer Unit R-42 Telemetry</strong>
+            <span id="bandPill" class="pill pill-danger">EXCURSION</span>
+          </div>
+          <div id="tempDisplay" class="temp-readout" style="color:var(--danger);">+11.4°C</div>
+          <div>
+            <label for="tempSlider">Container Temperature (°C)</label>
+            <input id="tempSlider" type="range" min="-5" max="25" step="0.2" value="11.4" />
+          </div>
+          <div class="grid">
+            <div>
+              <label for="batchCode">Target Batch</label>
+              <select id="batchCode">
+                <option value="VX-904">VX-904 (Insulin Glargine — FRA → LOS)</option>
+                <option value="MR-208">MR-208 (mRNA Oncology — ZRH → NBO)</option>
+                <option value="VC-511">VC-511 (Pediatric Vaccine — BOM → ACC)</option>
+                <option value="BL-772">BL-772 (Monoclonal Antibody — BRU → JNB)</option>
+              </select>
+            </div>
+            <div>
+              <label for="durationMins">Excursion Duration (mins)</label>
+              <input id="durationMins" type="number" min="5" max="720" value="65" />
+            </div>
+          </div>
+          <div>
+            <label for="location">Hub / Tarmac Location</label>
+            <input id="location" type="text" value="Lagos Airport Tarmac (Compressor Fault)" />
+          </div>
+          <div class="row">
+            <button id="btnCompressorFault" class="btn btn-danger" type="button">
+              Simulate Compressor Failure (+11.4°C)
+            </button>
+            <button id="btnSend" class="btn btn-primary" type="button">
+              Send Telemetry Ping → Jira
+            </button>
+          </div>
+        </div>
+
+        <div class="box" style="display:flex;flex-direction:column;gap:10px;">
+          <strong>Live Forge Webtrigger Response</strong>
+          <div id="sendStatus" class="sub">Paste your Forge Webtrigger URL and trigger an excursion event.</div>
+          <pre id="responseOutput">{ "status": "waiting" }</pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-docs" class="panel">
+      <h2 style="margin:0;">Teamwork Graph Connector Documentation (<code>shelflife-connector</code>)</h2>
+      <div class="grid">
+        <div class="box">
+          <h3>1. Data Scope &amp; Zero-PHI Guarantee</h3>
+          <p class="sub">ShelfLife ingests strictly industrial supply-chain logistics metadata as <code>atlassian:document</code> objects: batch codes, drug stability class, cumulative USP &lt;1079&gt; MKT, remaining thermal budget, and cold-storage depot capacities. <strong>Zero patient PHI, PII, emails, calendars, or financial account records are ever stored or ingested.</strong></p>
+        </div>
+        <div class="box">
+          <h3>2. Permissions &amp; Access Controls</h3>
+          <p class="sub">Connector objects use <code>ATLASSIAN_WORKSPACE</code> principal permissions (<code>replicatesPermissions: false</code>), matching Atlassian workspace visibility so authorized logistics, QA, and engineering teammates can discover live batch dossiers in Rovo Search.</p>
+        </div>
+        <div class="box">
+          <h3>3. Sync Behavior &amp; Deletion</h3>
+          <p class="sub"><code>syncFidelity: upsert</code> with <code>supportsIncrementalSync: true</code>. Objects upsert immediately upon demo seeding, live IoT webtrigger ingestion, and QP cryptographic disposition sign-off. Disconnecting the connector clears stored connection state in Forge SQL.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-arch" class="panel">
+      <h2 style="margin:0;">Architecture, USP &lt;1079&gt; Physics &amp; Atlassian MCP</h2>
+      <div class="box">
+        <p class="sub"><strong>Zero-Egress Core:</strong> All USP &lt;1079&gt; Arrhenius Mean Kinetic Temperature calculations (&Delta;H = 83.14472 kJ/mol, R = 8.314472 &times; 10<sup>-3</sup> kJ/(mol&middot;K)), Forge SQL ledgers, SHA-256 disposition hash chaining, Rovo Agents/Skills, and Jira workflow gates run 100% natively on Atlassian Forge with $0 LLM billing. This static portal performs inbound-only HTTP POSTs to your Forge Webtrigger.</p>
+        <p class="sub"><strong>Atlassian MCP Endpoint:</strong> <code>https://mcp.atlassian.com/forge/ca60d385-64f2-4265-98cd-c742e2fa0d7c</code></p>
+      </div>
+    </section>
   </main>
+
+  <script>
+    const tabs = document.querySelectorAll('.tab-btn');
+    const panels = {
+      sim: document.getElementById('tab-sim'),
+      docs: document.getElementById('tab-docs'),
+      arch: document.getElementById('tab-arch')
+    };
+    function activateTab(key) {
+      tabs.forEach(t => t.setAttribute('aria-selected', t.dataset.tab === key ? 'true' : 'false'));
+      Object.entries(panels).forEach(([k, el]) => el.classList.toggle('active', k === key));
+    }
+    tabs.forEach(t => t.addEventListener('click', () => activateTab(t.dataset.tab)));
+    if (location.hash === '#docs') activateTab('docs');
+
+    const params = new URLSearchParams(location.search);
+    const webhookInput = document.getElementById('webhookUrl');
+    if (params.get('webhook')) {
+      webhookInput.value = params.get('webhook');
+    }
+
+    const tempSlider = document.getElementById('tempSlider');
+    const tempDisplay = document.getElementById('tempDisplay');
+    const bandPill = document.getElementById('bandPill');
+    function updateTempUi() {
+      const v = Number(tempSlider.value);
+      tempDisplay.textContent = (v >= 0 ? '+' : '') + v.toFixed(1) + '°C';
+      const isExcursion = v > 8.0 || v < 2.0;
+      tempDisplay.style.color = isExcursion ? 'var(--danger)' : 'var(--ok)';
+      bandPill.textContent = isExcursion ? 'EXCURSION' : 'SAFE 2–8°C';
+      bandPill.className = 'pill ' + (isExcursion ? 'pill-danger' : 'pill-ok');
+    }
+    tempSlider.addEventListener('input', updateTempUi);
+    updateTempUi();
+
+    async function sendPing(overrideTemp) {
+      const url = webhookInput.value.trim();
+      const statusEl = document.getElementById('sendStatus');
+      const outEl = document.getElementById('responseOutput');
+      if (!url) {
+        statusEl.textContent = 'Please paste your Forge Webtrigger URL first.';
+        return;
+      }
+      if (typeof overrideTemp === 'number') {
+        tempSlider.value = String(overrideTemp);
+        updateTempUi();
+      }
+      const payload = {
+        batchCode: document.getElementById('batchCode').value,
+        sensorId: 'REEFER-R42',
+        tempC: Number(tempSlider.value),
+        ambientC: 38.0,
+        durationMins: Number(document.getElementById('durationMins').value) || 65,
+        location: document.getElementById('location').value,
+        source: 'SHELFLIFE_CKELZ_PORTAL',
+        eventId: 'portal-' + Date.now()
+      };
+      statusEl.textContent = 'Sending live telemetry POST to Forge...';
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain' },
+          body: JSON.stringify(payload)
+        });
+        const text = await res.text();
+        try {
+          outEl.textContent = JSON.stringify(JSON.parse(text), null, 2);
+        } catch {
+          outEl.textContent = text;
+        }
+        statusEl.textContent = res.ok
+          ? 'HTTP ' + res.status + ' — Jira issue & Teamwork Graph updated!'
+          : 'HTTP ' + res.status + ' — Check batch seeding or payload.';
+      } catch (err) {
+        statusEl.textContent = 'Request failed: ' + err.message;
+      }
+    }
+
+    document.getElementById('btnSend').addEventListener('click', () => sendPing());
+    document.getElementById('btnCompressorFault').addEventListener('click', () => sendPing(11.4));
+  </script>
 </body>
 </html>
