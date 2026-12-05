@@ -8,6 +8,7 @@ import {
   updateBatchStatusAndIssue,
 } from '../db/repository';
 import { addJiraComment } from '../services/jira-confluence';
+import { syncConfluenceSopProperty } from '../services/sop-sync';
 import { syncBundleToTwg } from '../services/teamwork-graph';
 
 export interface TelemetryIngestionPayload {
@@ -154,6 +155,8 @@ export async function ingestTelemetryEvent(
     }
     await addJiraComment(bundle.batch.jiraIssueKey, lines);
   }
+
+  await syncConfluenceSopProperty(bundle.batch.sopPageId);
 
   return {
     ok: true,

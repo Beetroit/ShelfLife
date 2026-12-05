@@ -10,6 +10,7 @@ import {
   updateBatchStatusAndIssue,
 } from '../db/repository';
 import { addJiraComment } from './jira-confluence';
+import { syncConfluenceSopProperty } from './sop-sync';
 import { syncBundleToTwg } from './teamwork-graph';
 
 export interface RecordDispositionInput {
@@ -126,6 +127,8 @@ export async function recordSignedDisposition(
       `SHA-256 Ledger Hash: ${recordHash} (prev: ${prevHash.slice(0, 12)}...)`,
     ]);
   }
+
+  await syncConfluenceSopProperty(bundle.batch.sopPageId);
 
   return {
     ok: true,

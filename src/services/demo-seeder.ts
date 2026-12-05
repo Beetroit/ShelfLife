@@ -16,6 +16,7 @@ import {
   getSiteBaseUrl,
   jiraIssueExists,
 } from './jira-confluence';
+import { syncConfluenceSopProperty } from './sop-sync';
 
 export interface SeedDemoResult {
   seededBatches: number;
@@ -326,6 +327,8 @@ export async function seedDemoCrisisWorld(
   if (onSeedCompleted) {
     twgSyncedCount = await onSeedCompleted(seededBatches, DEMO_DEPOTS, siteBaseUrl);
   }
+
+  await syncConfluenceSopProperty(sopPageId);
 
   return {
     seededBatches: seededBatches.length,

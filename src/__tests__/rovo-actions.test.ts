@@ -57,6 +57,7 @@ vi.mock('../db/repository', () => ({
       : null,
   ),
   listAllBatchBundles: vi.fn(async () => [mockBundle]),
+  listBatchesBySopPageId: vi.fn(async () => []),
   listColdDepots: vi.fn(async () => [
     {
       id: 'depot-lagos-b',

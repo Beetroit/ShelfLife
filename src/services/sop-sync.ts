@@ -1,0 +1,182 @@
+import api, { route } from '@forge/api';
+import { calculateBatchThermalState, getDrugProfile } from '../core/thermodynamics';
+import type { BatchThermalState } from '../core/types';
+import { type BatchRecord, listAllBatchBundles, listBatchesBySopPageId } from '../db/repository';
+
+const SOP_SUMMARY_PROP_KEY = 'shelflife-governed-summary';
+
+export interface SopGovernanceBatchItem {
+  batch: BatchRecord;
+  thermalState: BatchThermalState;
+}
+
+export interface SopGovernanceSnapshot {
+  pageId: string | null;
+  isDirectSopPage: boolean;
+  totalBatches: number;
+  totalDoses: number;
+  totalValueUsd: number;
+  batches: SopGovernanceBatchItem[];
+  updatedAtIso: string;
+}
+
+interface ConfluencePropertyItem {
+  id: string;
+  key: string;
+  value?: unknown;
+  version?: { number?: number };
+}
+
+interface ConfluencePropertiesListResponse {
+  results?: ConfluencePropertyItem[];
+}
+
+export async function buildSopGovernanceSnapshot(pageId?: string): Promise<SopGovernanceSnapshot> {
+  const cleanPageId = pageId?.trim() || undefined;
+  const [allBundles, governedRecords] = await Promise.all([
+    listAllBatchBundles(),
+    cleanPageId ? listBatchesBySopPageId(cleanPageId) : Promise.resolve([]),
+  ]);
+
+  const governedIds = new Set(governedRecords.map((r) => r.id));
+  const relevantBundles =
+    governedIds.size > 0 ? allBundles.filter((b) => governedIds.has(b.batch.id)) : allBundles;
+
+  const batches = relevantBundles.map(({ batch, legs, events }) => {
+    const profile = getDrugProfile(batch.drugClass);
+    const thermalState = calculateBatchThermalState(batch.batchCode, profile, legs, events);
+    return { batch, thermalState };
+  });
+
+  const totalDoses = batches.reduce((sum, item) => sum + item.batch.doses, 0);
+  const totalValueUsd = batches.reduce((sum, item) => sum + item.batch.valueUsd, 0);
+
+  return {
+    pageId: cleanPageId ?? null,
+    isDirectSopPage: governedIds.size > 0,
+    totalBatches: batches.length,
+    totalDoses,
+    totalValueUsd,
+    batches,
+    updatedAtIso: new Date().toISOString(),
+  };
+}
+
+/**
+ * Syncs governed cargo summary to a Confluence page property so cross-product
+ * Confluence modules (whose Forge SQL store is installation-isolated from Jira)
+ * display live telemetry and risk status without extra permissions.
+ */
+export async function syncConfluenceSopProperty(
+  sopPageId: string | null | undefined,
+): Promise<boolean> {
+  const cleanPageId = sopPageId?.trim();
+  if (!cleanPageId || cleanPageId.startsWith('sop-local-')) {
+    return false;
+  }
+
+  try {
+    const snapshot = await buildSopGovernanceSnapshot(cleanPageId);
+    const listRes = await api
+      .asApp()
+      .requestConfluence(
+        route`/wiki/api/v2/pages/${cleanPageId}/properties?key=${SOP_SUMMARY_PROP_KEY}`,
+      );
+
+    if (!listRes.ok) {
+      console.warn('Confluence SOP property lookup skipped:', listRes.status);
+      return false;
+    }
+
+    const listData = (await listRes.json()) as ConfluencePropertiesListResponse;
+    const existing = listData.results?.find((item) => item.key === SOP_SUMMARY_PROP_KEY);
+
+    if (existing) {
+      const nextVersion = (existing.version?.number ?? 1) + 1;
+      const updateRes = await api
+        .asApp()
+        .requestConfluence(
+          route`/wiki/api/v2/pages/${cleanPageId}/properties/${existing.id}`,
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              key: SOP_SUMMARY_PROP_KEY,
+              value: snapshot,
+              version: { number: nextVersion, message: 'Synced ShelfLife cold-chain summary' },
+            }),
+          },
+        );
+      if (!updateRes.ok) {
+        console.warn('Failed updating Confluence SOP property:', updateRes.status);
+      }
+      return updateRes.ok;
+    }
+
+    const createRes = await api
+      .asApp()
+      .requestConfluence(route`/wiki/api/v2/pages/${cleanPageId}/properties`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          key: SOP_SUMMARY_PROP_KEY,
+          value: snapshot,
+        }),
+      });
+    if (!createRes.ok) {
+      console.warn('Failed creating Confluence SOP property:', createRes.status);
+    }
+    return createRes.ok;
+  } catch (err: unknown) {
+    console.warn('Confluence SOP property sync failed:', err);
+    return false;
+  }
+}
+
+export async function readConfluenceSopProperty(
+  sopPageId: string,
+  useAsUser = false,
+): Promise<SopGovernanceSnapshot | null> {
+  const cleanPageId = sopPageId.trim();
+  if (!cleanPageId || cleanPageId.startsWith('sop-local-')) {
+    return null;
+  }
+
+  const fetchWithClient = async (asUser: boolean): Promise<SopGovernanceSnapshot | null> => {
+    try {
+      const client = asUser ? api.asUser() : api.asApp();
+      const res = await client.requestConfluence(
+        route`/wiki/api/v2/pages/${cleanPageId}/properties?key=${SOP_SUMMARY_PROP_KEY}`,
+      );
+      if (!res.ok) return null;
+      const data = (await res.json()) as ConfluencePropertiesListResponse;
+      const item = data.results?.find((entry) => entry.key === SOP_SUMMARY_PROP_KEY);
+      if (!item || typeof item.value !== 'object' || item.value === null) {
+        return null;
+      }
+      const parsed = item.value as Partial<SopGovernanceSnapshot>;
+      if (typeof parsed.totalBatches !== 'number' || !Array.isArray(parsed.batches)) {
+        return null;
+      }
+      return {
+        pageId: cleanPageId,
+        isDirectSopPage: true,
+        totalBatches: parsed.totalBatches,
+        totalDoses: typeof parsed.totalDoses === 'number' ? parsed.totalDoses : 0,
+        totalValueUsd: typeof parsed.totalValueUsd === 'number' ? parsed.totalValueUsd : 0,
+        batches: parsed.batches,
+        updatedAtIso:
+          typeof parsed.updatedAtIso === 'string' ? parsed.updatedAtIso : new Date().toISOString(),
+      };
+    } catch (err: unknown) {
+      console.warn('Confluence SOP property read error:', err);
+      return null;
+    }
+  };
+
+  if (useAsUser) {
+    const userResult = await fetchWithClient(true);
+    if (userResult) return userResult;
+  }
+  return fetchWithClient(false);
+}

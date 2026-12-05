@@ -9,12 +9,12 @@ import {
   getSetting,
   listAllBatchBundles,
   listAllDispositionsChronological,
-  listBatchesBySopPageId,
   listColdDepots,
 } from '../db/repository';
 import { seedDemoCrisisWorld } from '../services/demo-seeder';
 import { recordSignedDisposition } from '../services/disposition-service';
 import { evaluateReleaseGate } from '../services/release-gate';
+import { buildSopGovernanceSnapshot, readConfluenceSopProperty } from '../services/sop-sync';
 import {
   getConnectedStakeholders,
   syncBatchesAndDepotsToTwg,
@@ -259,33 +259,19 @@ uiResolver.define('getConfluenceBylineState', async (req) => {
   const ctx = (req.context ?? {}) as ResolverContext;
   const pageId = ctx.extension?.content?.id?.trim();
 
-  const allBundles = await listAllBatchBundles();
-  const governedRecords = pageId ? await listBatchesBySopPageId(pageId) : [];
-  const governedIds = new Set(governedRecords.map((r) => r.id));
+  const localSnapshot = await buildSopGovernanceSnapshot(pageId);
+  if (localSnapshot.totalBatches > 0) {
+    return { ok: true, ...localSnapshot };
+  }
 
-  const relevantBundles =
-    governedIds.size > 0
-      ? allBundles.filter((b) => governedIds.has(b.batch.id))
-      : allBundles;
+  if (pageId) {
+    const propertySnapshot = await readConfluenceSopProperty(pageId, Boolean(ctx.accountId));
+    if (propertySnapshot) {
+      return { ok: true, ...propertySnapshot };
+    }
+  }
 
-  const batches = relevantBundles.map(({ batch, legs, events }) => {
-    const profile = getDrugProfile(batch.drugClass);
-    const thermalState = calculateBatchThermalState(batch.batchCode, profile, legs, events);
-    return { batch, thermalState };
-  });
-
-  const totalDoses = batches.reduce((s, b) => s + b.batch.doses, 0);
-  const totalValueUsd = batches.reduce((s, b) => s + b.batch.valueUsd, 0);
-
-  return {
-    ok: true,
-    pageId: pageId ?? null,
-    isDirectSopPage: governedIds.size > 0,
-    totalBatches: batches.length,
-    totalDoses,
-    totalValueUsd,
-    batches,
-  };
+  return { ok: true, ...localSnapshot };
 });
 
 export const resolver = uiResolver.getDefinitions();
