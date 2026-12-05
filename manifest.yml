@@ -1,0 +1,291 @@
+app:
+  runtime:
+    name: nodejs24.x
+    architecture: arm64
+  rovo:
+    tag: shlf
+    description: Cold-chain USP <1079> MKT thermal ledger, excursion rescue agent, and release gate.
+    keywords:
+      - cold-chain
+      - pharma
+      - mkt
+      - excursion
+      - logistics
+      - compliance
+  id: ari:cloud:ecosystem::app/ca60d385-64f2-4265-98cd-c742e2fa0d7c
+
+modules:
+  sql:
+    - key: main
+      engine: mysql
+
+  jira:globalPage:
+    - key: shelflife-command-tower
+      resource: command-tower-ui
+      resolver:
+        function: resolver-fn
+      title: ShelfLife Command Tower
+
+  jira:issuePanel:
+    - key: shelflife-issue-panel
+      resource: issue-panel-ui
+      icon: https://shelflife.ckellz.dev/icon-light.svg
+      resolver:
+        function: resolver-fn
+      title: Thermal Heartbeat
+
+  jira:workflowValidator:
+    - key: shelflife-release-gate
+      name: ShelfLife Thermal Release Gate
+      description: Blocks releasing a cold-chain batch with breached thermal budget, exceeded MKT, or missing QP sign-off.
+      function: workflow-validator-fn
+
+  confluence:contentBylineItem:
+    - key: shelflife-living-sop
+      resource: confluence-byline-ui
+      resolver:
+        function: resolver-fn
+      title: Living Stability Protocol
+      viewportSize: medium
+
+  trigger:
+    - key: shelflife-release-guard-trigger
+      function: release-guard-fn
+      events:
+        - avi:jira:updated:issue
+
+  webtrigger:
+    - key: shelflife-telemetry-webtrigger
+      function: webtrigger-fn
+      urlFormat: v2
+      response:
+        type: dynamic
+
+  graph:connector:
+    - key: shelflife-connector
+      name: ShelfLife
+      icons:
+        light: https://shelflife.ckellz.dev/icon-light.svg
+        dark: https://shelflife.ckellz.dev/icon-dark.svg
+      objectTypes:
+        - atlassian:document
+      datasource:
+        formConfiguration:
+          form:
+            - key: hubConfig
+              type: header
+              title: Cold-Chain Ledger Connection
+              description: Configure ShelfLife Teamwork Graph sync for your workspace.
+              properties:
+                - key: corridorLabel
+                  label: Primary Cold-Chain Corridor
+                  type: string
+                  isRequired: false
+          validateConnection:
+            function: fn-conn-validate
+        onConnectionChange:
+          function: fn-conn-change
+      capabilities:
+        replicatesPermissions: false
+        syncFidelity: upsert
+        supportsIncrementalSync: true
+
+  rovo:skill:
+    - key: cold-chain-analyst-skill
+      source:
+        dir: skills/cold-chain-analyst
+      dependencies:
+        tools:
+          - get-batch-thermal-state
+          - simulate-delay-impact
+          - get-sop-and-stakeholders
+          - rank-rescue-options
+          - check-release-gate
+          - record-qp-disposition
+
+  rovo:agent:
+    - key: shelflife-dispatcher
+      name: ShelfLife Dispatcher
+      description: Deterministic USP <1079> cold-chain excursion analyst and rescue dispatcher.
+      prompt: |
+        You are ShelfLife Dispatcher, an expert pharmaceutical cold-chain stability and logistics incident agent.
+        Always follow the cold-chain-analyst skill and invoke the deterministic Forge tools instead of guessing numbers.
+        Never evaluate safety from a single transit leg or latest spike alone—always check cumulative USP <1079> Arrhenius MKT, remaining thermal budget, and singleExcursionLooksSafe vs cumulativeBreached.
+        Quote Confluence Stability SOP thresholds verbatim with section citations, verify Teamwork Graph stakeholders (SOP owner, Qualified Persons, depot team), and rank rescue options by doses saved and net dollar ROI.
+        Require explicit human confirmation before calling record-qp-disposition. Never store or request patient health records (PHI).
+      skills:
+        - cold-chain-analyst-skill
+      actions:
+        - get-batch-thermal-state
+        - simulate-delay-impact
+        - get-sop-and-stakeholders
+        - rank-rescue-options
+        - check-release-gate
+        - record-qp-disposition
+      conversationStarters:
+        - Assess current thermal survival window for Batch VX-904
+        - What happens if customs delays all active shipments by 4 hours?
+        - Can we legally release Batch VC-511 to clinics?
+
+  rovo:mcp:
+    - key: shelflife-mcp
+      name: ShelfLife Cold-Chain MCP
+      tools:
+        - get-batch-thermal-state
+        - simulate-delay-impact
+        - get-sop-and-stakeholders
+        - rank-rescue-options
+        - check-release-gate
+        - record-qp-disposition
+
+  action:
+    - key: get-batch-thermal-state
+      name: Get batch thermal state
+      function: fn-batch-thermal
+      actionVerb: GET
+      description: Compute cumulative USP <1079> Arrhenius MKT, thermal budget remaining, and spoilage countdown for a cold-chain batch.
+      inputs:
+        batchCode:
+          title: Batch code
+          type: string
+          required: true
+          description: Cold-chain batch code (e.g. VX-904).
+
+    - key: simulate-delay-impact
+      name: Simulate delay impact
+      function: fn-sim-delay
+      actionVerb: GET
+      description: Simulate additional customs or transit delay hours at a specified temperature to check stability breach risk.
+      inputs:
+        batchCode:
+          title: Batch code
+          type: string
+          required: true
+          description: Cold-chain batch code or ALL for active batches.
+        delayHours:
+          title: Delay hours
+          type: number
+          required: true
+          description: Additional delay duration in hours.
+        tempC:
+          title: Ambient/container temperature C
+          type: number
+          required: false
+          description: Expected container temperature in Celsius during the delay.
+
+    - key: get-sop-and-stakeholders
+      name: Get SOP and stakeholders
+      function: fn-sop-stakeholders
+      actionVerb: GET
+      description: Fetch verbatim Confluence Stability SOP rules and Teamwork Graph stakeholders (SOP owner, Qualified Persons, depot team).
+      inputs:
+        batchCode:
+          title: Batch code
+          type: string
+          required: true
+          description: Cold-chain batch code.
+
+    - key: rank-rescue-options
+      name: Rank rescue options
+      function: fn-rank-rescue
+      actionVerb: GET
+      description: Rank dry-ice reroute, quarantine, and replacement dispositions by doses saved and net dollar ROI.
+      inputs:
+        batchCode:
+          title: Batch code
+          type: string
+          required: true
+          description: Cold-chain batch code.
+
+    - key: check-release-gate
+      name: Check release gate
+      function: fn-release-gate
+      actionVerb: GET
+      description: Evaluate hard deterministic release eligibility (thermal budget, MKT vs SOP ceiling, and QP cryptographic sign-off).
+      inputs:
+        batchCode:
+          title: Batch code
+          type: string
+          required: true
+          description: Cold-chain batch code.
+
+    - key: record-qp-disposition
+      name: Record QP disposition
+      function: fn-record-qp
+      actionVerb: CREATE
+      description: Record a SHA-256 hash-chained REROUTE, QUARANTINE, or DESTROY disposition signed by an authorized user.
+      inputs:
+        batchCode:
+          title: Batch code
+          type: string
+          required: true
+          description: Cold-chain batch code.
+        decision:
+          title: Decision
+          type: string
+          required: true
+          description: Disposition decision (REROUTE, QUARANTINE, or DESTROY).
+        rationale:
+          title: Rationale
+          type: string
+          required: true
+          description: Justification referencing thermal state and SOP citation.
+
+  function:
+    - key: resolver-fn
+      handler: index.resolver
+    - key: workflow-validator-fn
+      handler: index.workflowValidator
+    - key: release-guard-fn
+      handler: index.releaseGuardTrigger
+    - key: webtrigger-fn
+      handler: index.telemetryWebtrigger
+    - key: fn-conn-change
+      handler: index.connectorOnConnectionChange
+    - key: fn-conn-validate
+      handler: index.connectorValidateConnection
+    - key: fn-batch-thermal
+      handler: index.getBatchThermalState
+    - key: fn-sim-delay
+      handler: index.simulateDelayImpact
+    - key: fn-sop-stakeholders
+      handler: index.getSopAndStakeholders
+    - key: fn-rank-rescue
+      handler: index.rankRescueOptions
+    - key: fn-release-gate
+      handler: index.checkReleaseGate
+    - key: fn-record-qp
+      handler: index.recordQpDisposition
+
+resources:
+  - key: command-tower-ui
+    path: static/command-tower
+  - key: issue-panel-ui
+    path: static/issue-panel
+  - key: confluence-byline-ui
+    path: static/confluence-byline
+  - key: agent-skills
+    path: skills
+
+permissions:
+  scopes:
+    - storage:app
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - read:confluence-content.all
+    - write:confluence-content
+    - read:confluence-space.summary
+    - read:page:confluence
+    - write:page:confluence
+    - write:object:jira
+    - read:object:jira
+    - delete:object:jira
+    - read:graph:page:confluence
+    - read:graph:space:confluence
+    - read:graph:issue:jira
+    - read:graph:project:jira
+    - read:graph:team:atlassian
+    - read:graph:user:atlassian
+    - read:graph:goal:atlassian
+    - read:graph:document:external

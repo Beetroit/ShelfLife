@@ -1,0 +1,9 @@
+# Node / TypeScript / Forge
+node_modules/
+dist/
+static/
+.forge/
+*.tsbuildinfo
+.env
+.env.*
+.*
