@@ -1,50 +1,26 @@
 import Resolver from '@forge/resolver';
+import {
+  handleConnectorOnConnectionChange,
+  handleConnectorValidateConnection,
+} from './handlers/connector';
+import { handleTelemetryWebtrigger } from './handlers/webtrigger';
+import {
+  handleReleaseGuardTrigger,
+  handleWorkflowValidator,
+} from './handlers/workflow-validator';
 
 const uiResolver = new Resolver();
 
 uiResolver.define('healthCheck', async () => {
-  return { ok: true, service: 'shelflife', phase: 0 };
+  return { ok: true, service: 'shelflife', phase: 3 };
 });
 
 export const resolver = uiResolver.getDefinitions();
-
-export const workflowValidator = async (): Promise<{
-  result: boolean;
-  errorMessage?: string;
-}> => {
-  return { result: true };
-};
-
-export const releaseGuardTrigger = async (
-  event: Record<string, unknown>,
-): Promise<void> => {
-  void event;
-};
-
-export const telemetryWebtrigger = async (): Promise<{
-  statusCode: number;
-  headers: Record<string, string[]>;
-  body: string;
-}> => {
-  return {
-    statusCode: 200,
-    headers: { 'Content-Type': ['application/json'] },
-    body: JSON.stringify({ ok: true, phase: 0 }),
-  };
-};
-
-export const connectorOnConnectionChange = async (
-  event: Record<string, unknown>,
-): Promise<void> => {
-  void event;
-};
-
-export const connectorValidateConnection = async (
-  event: Record<string, unknown>,
-): Promise<{ success: boolean }> => {
-  void event;
-  return { success: true };
-};
+export const workflowValidator = handleWorkflowValidator;
+export const releaseGuardTrigger = handleReleaseGuardTrigger;
+export const telemetryWebtrigger = handleTelemetryWebtrigger;
+export const connectorOnConnectionChange = handleConnectorOnConnectionChange;
+export const connectorValidateConnection = handleConnectorValidateConnection;
 
 const actionStub =
   (name: string) =>
