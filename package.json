@@ -5,7 +5,9 @@
   "main": "src/index.ts",
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit --skipLibCheck"
+    "typecheck": "tsc --noEmit --skipLibCheck",
+    "typecheck:ui": "tsc -p tsconfig.ui.json --noEmit --skipLibCheck",
+    "build:ui": "node ui/build.mjs"
   },
   "keywords": [],
   "author": "",
@@ -21,6 +23,7 @@
   "type": "module",
   "dependencies": {
     "@forge/api": "^8.5.1",
+    "@forge/bridge": "^7.4.0",
     "@forge/resolver": "^2.0.2",
     "@forge/sql": "^4.0.11",
     "@forge/teamwork-graph": "^5.4.1"
