@@ -61,7 +61,7 @@ export function CommandTowerApp() {
       const res = await invokeBridge<DashboardPayload>('injectCrisisSpike', {
         batchCode: 'VX-904',
         tempC: 11.4,
-        durationMins: 65,
+        durationMins: 35,
         location: 'Lagos Airport Tarmac (Compressor Fault)',
       });
       setData(res);

@@ -396,4 +396,46 @@ describe('thermodynamics: multi-leg cumulative batch forensics', () => {
     expect(state.cumulativeBreached).toBe(true);
     expect(state.freezeDamaged).toBe(false);
   });
+
+  it('keeps demo VX-904 in rescuable CRITICAL state after +11.4C 35m tarmac excursion', () => {
+    const legs: TransitLegInput[] = [
+      {
+        legNumber: 1,
+        hubName: 'Frankfurt Apron',
+        carrier: 'Lufthansa Cargo',
+        avgTempC: 10.4,
+        peakTempC: 11.2,
+        durationMins: 240,
+        startedAtIso: '2026-12-02T07:00:00.000Z',
+        endedAtIso: '2026-12-02T11:00:00.000Z',
+      },
+      {
+        legNumber: 2,
+        hubName: 'Air Transit FRA -> LOS',
+        carrier: 'Lufthansa Cargo',
+        avgTempC: 4.5,
+        peakTempC: 5.0,
+        durationMins: 480,
+        startedAtIso: '2026-12-02T11:30:00.000Z',
+        endedAtIso: '2026-12-02T19:30:00.000Z',
+      },
+    ];
+    const events: TelemetryReadingInput[] = [
+      {
+        id: 'ev-demo',
+        sensorId: 'REEFER-R42',
+        tempC: 11.4,
+        ambientC: 38.0,
+        durationMins: 35,
+        recordedAtIso: '2026-12-05T20:00:00.000Z',
+        location: 'Lagos Airport Tarmac',
+      },
+    ];
+    const state = calculateBatchThermalState('VX-904', insulin, legs, events);
+    expect(state.cumulativeMktC).toBeLessThanOrEqual(8.0);
+    expect(state.cumulativeBreached).toBe(false);
+    expect(state.riskLevel).toBe('CRITICAL');
+    expect(state.singleExcursionLooksSafe).toBe(true);
+    expect(state.spoilageCountdownMins ?? 0).toBeGreaterThan(45);
+  });
 });

@@ -146,7 +146,7 @@ uiResolver.define('injectCrisisSpike', async (req) => {
     sensorId: 'REEFER-R42',
     tempC: typeof payload.tempC === 'number' ? payload.tempC : 11.4,
     ambientC: 38.0,
-    durationMins: typeof payload.durationMins === 'number' ? payload.durationMins : 65,
+    durationMins: typeof payload.durationMins === 'number' ? payload.durationMins : 35,
     location: payload.location ?? 'Lagos Airport Tarmac (Compressor Fault)',
     source: 'COMMAND_TOWER_SIM',
   });

@@ -118,7 +118,7 @@
             </div>
             <div>
               <label for="durationMins">Excursion Duration (mins)</label>
-              <input id="durationMins" type="number" min="5" max="720" value="65" />
+              <input id="durationMins" type="number" min="5" max="720" value="35" />
             </div>
           </div>
           <div>
@@ -221,7 +221,7 @@
         sensorId: 'REEFER-R42',
         tempC: Number(tempSlider.value),
         ambientC: 38.0,
-        durationMins: Number(document.getElementById('durationMins').value) || 65,
+        durationMins: Number(document.getElementById('durationMins').value) || 35,
         location: document.getElementById('location').value,
         source: 'SHELFLIFE_CKELZ_PORTAL',
         eventId: 'portal-' + Date.now()
