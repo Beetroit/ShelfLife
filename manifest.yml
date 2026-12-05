@@ -276,6 +276,7 @@ permissions:
     - read:confluence-content.all
     - write:confluence-content
     - read:confluence-space.summary
+    - read:space:confluence
     - read:page:confluence
     - write:page:confluence
     - write:object:jira
