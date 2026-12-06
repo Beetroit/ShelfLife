@@ -1,6 +1,55 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="14" fill="#0052CC"/>
-  <path d="M32 10L50 18V33C50 44.2 42.3 53.3 32 56C21.7 53.3 14 44.2 14 33V18L32 10Z" fill="#E9F2FF" stroke="#FFFFFF" stroke-width="2"/>
-  <path d="M32 19V45M20.7 25.5L43.3 38.5M43.3 25.5L20.7 38.5" stroke="#0052CC" stroke-width="3" stroke-linecap="round"/>
-  <circle cx="32" cy="32" r="4" fill="#0052CC"/>
+  <defs>
+    <radialGradient id="bgLight" cx="50%" cy="48%" r="58%">
+      <stop offset="0%" stop-color="#142B50"/>
+      <stop offset="100%" stop-color="#09162B"/>
+    </radialGradient>
+    <linearGradient id="vialGradL" x1="0" y1="25" x2="0" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4BCE97"/>
+      <stop offset="55%" stop-color="#6FE3C8"/>
+      <stop offset="100%" stop-color="#60A5FA"/>
+    </linearGradient>
+    <clipPath id="clipSL">
+      <path d="M29.4 11.5H19.4C13.6 11.5 10.0 14.8 10.0 20.0V23.2C10.0 27.8 13.1 30.8 18.4 32.3L23.2 33.7C25.2 34.3 25.9 35.1 25.9 36.8V39.6C25.9 41.3 24.8 42.3 22.7 42.3H18.0C16.2 42.3 15.4 41.4 15.4 39.4V37.2H9.5V41.5C9.5 47.4 13.2 51.5 20.0 51.5H27.8C28.3 50.0 28.0 48.3 27.6 46.6C27.4 45.8 27.4 44.9 27.4 43.8V28.4C27.4 26.2 27.8 24.7 28.4 23.6C28.0 23.3 27.2 22.9 26.0 22.6L20.3 21.0C18.6 20.5 17.8 19.7 17.8 18.6C17.8 17.3 18.9 16.4 20.8 16.4H28.0C28.3 14.6 28.8 12.9 29.4 11.5Z"/>
+    </clipPath>
+    <clipPath id="clipLL">
+      <path d="M34.6 11.5H42.6V43.2H54.5V51.5H36.2C35.9 50.3 35.8 48.8 36.1 47.0C36.5 45.1 36.5 43.2 36.5 27.4C36.5 25.4 35.9 23.8 35.1 22.6C34.6 21.9 34.5 21.0 34.7 19.6C35.0 17.4 35.0 14.8 34.6 11.5Z"/>
+    </clipPath>
+  </defs>
+
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14" fill="url(#bgLight)" stroke="#0C66E4" stroke-width="1.5"/>
+
+  <g clip-path="url(#clipSL)">
+    <rect x="8" y="10" width="24" height="43" fill="#DDE9F8"/>
+    <polygon points="8,10 21,10 16,22 8,19" fill="#FFFFFF"/>
+    <polygon points="21,10 31,10 29,22 16,22" fill="#EBF3FF"/>
+    <polygon points="8,19 16,22 17,33 8,28" fill="#C2D6F0"/>
+    <polygon points="16,22 31,24 26,35 17,33" fill="#AFC8EA"/>
+    <polygon points="8,28 24,33 27,43 13,36" fill="#F5F9FF"/>
+    <polygon points="24,33 32,33 32,47 25,44" fill="#9BB9E3"/>
+    <polygon points="8,36 17,38 15,53 8,51" fill="#D5E4F7"/>
+    <polygon points="17,38 26,43 21,53 15,53" fill="#B9D0EE"/>
+    <polygon points="26,43 32,44 31,53 21,53" fill="#8AAAD9"/>
+  </g>
+
+  <g clip-path="url(#clipLL)">
+    <rect x="33" y="10" width="23" height="43" fill="#0C66E4"/>
+    <polygon points="33,10 44,10 39,24 33,20" fill="#84C6FF"/>
+    <polygon points="39,24 44,10 44,33 37,35" fill="#388BFF"/>
+    <polygon points="33,20 39,24 37,35 33,33" fill="#1D7AFC"/>
+    <polygon points="33,33 37,35 44,44 33,46" fill="#0956C4"/>
+    <polygon points="37,35 44,33 44,44" fill="#2684FF"/>
+    <polygon points="33,46 44,44 45,53 33,53" fill="#0747A6"/>
+    <polygon points="44,44 56,42 50,48" fill="#579DFF"/>
+    <polygon points="44,44 50,48 56,53 45,53" fill="#0C66E4"/>
+    <polygon points="50,48 56,42 56,53" fill="#2684FF"/>
+  </g>
+
+  <rect x="30.4" y="25.5" width="3.2" height="24" rx="1.6" fill="url(#vialGradL)"/>
+  <g stroke="#9CC3FF" stroke-width="0.9" stroke-linecap="round" opacity="0.9">
+    <line x1="34.4" y1="28.5" x2="36.0" y2="28.5"/>
+    <line x1="34.4" y1="33.5" x2="35.6" y2="33.5"/>
+    <line x1="34.4" y1="38.5" x2="36.0" y2="38.5"/>
+    <line x1="34.4" y1="43.5" x2="35.6" y2="43.5"/>
+  </g>
 </svg>

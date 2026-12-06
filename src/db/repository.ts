@@ -189,12 +189,22 @@ function mapDispositionRow(row: DispositionRow): LedgerDispositionRecord {
 const QUERY_PAGE_SIZE = 1000;
 const MAX_PAGINATED_ROWS = 20000;
 
+function buildLimitOffsetClause(limit: number, offset: number): string {
+  if (!Number.isSafeInteger(limit) || limit <= 0 || limit > QUERY_PAGE_SIZE) {
+    throw new Error(`Invalid SQL pagination limit: ${limit}`);
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > MAX_PAGINATED_ROWS) {
+    throw new Error(`Invalid SQL pagination offset: ${offset}`);
+  }
+  return `LIMIT ${limit} OFFSET ${offset}`;
+}
+
 async function fetchAllPaginated<T>(
-  fetchPage: (limit: number, offset: number) => Promise<T[]>,
+  fetchPage: (limitOffsetClause: string) => Promise<T[]>,
 ): Promise<T[]> {
   const all: T[] = [];
   for (let offset = 0; offset < MAX_PAGINATED_ROWS; offset += QUERY_PAGE_SIZE) {
-    const page = await fetchPage(QUERY_PAGE_SIZE, offset);
+    const page = await fetchPage(buildLimitOffsetClause(QUERY_PAGE_SIZE, offset));
     all.push(...page);
     if (page.length < QUERY_PAGE_SIZE) {
       break;
@@ -473,12 +483,11 @@ export async function listColdDepots(): Promise<ColdDepot[]> {
 
 export async function listAllDispositionsChronological(): Promise<LedgerDispositionRecord[]> {
   await ensureDatabaseReady();
-  const rows = await fetchAllPaginated<DispositionRow>(async (limit, offset) => {
+  const rows = await fetchAllPaginated<DispositionRow>(async (limitOffset) => {
     const res = await sql
       .prepare<DispositionRow>(
-        'SELECT * FROM dispositions ORDER BY signed_at ASC, id ASC LIMIT ? OFFSET ?',
+        `SELECT * FROM dispositions ORDER BY signed_at ASC, id ASC ${limitOffset}`,
       )
-      .bindParams(limit, offset)
       .execute();
     return res.rows;
   });
@@ -502,30 +511,27 @@ export async function listAllBatchBundles(): Promise<BatchBundle[]> {
   await ensureDatabaseReady();
   const [batchesRes, legRows, eventRows, dispositionRows] = await Promise.all([
     sql.prepare<BatchRow>('SELECT * FROM batches ORDER BY created_at ASC LIMIT 500').execute(),
-    fetchAllPaginated<TransitLegRow>(async (limit, offset) => {
+    fetchAllPaginated<TransitLegRow>(async (limitOffset) => {
       const res = await sql
         .prepare<TransitLegRow>(
-          'SELECT * FROM transit_legs ORDER BY leg_number ASC LIMIT ? OFFSET ?',
+          `SELECT * FROM transit_legs ORDER BY leg_number ASC ${limitOffset}`,
         )
-        .bindParams(limit, offset)
         .execute();
       return res.rows;
     }),
-    fetchAllPaginated<TelemetryEventRow>(async (limit, offset) => {
+    fetchAllPaginated<TelemetryEventRow>(async (limitOffset) => {
       const res = await sql
         .prepare<TelemetryEventRow>(
-          'SELECT * FROM telemetry_events ORDER BY recorded_at ASC LIMIT ? OFFSET ?',
+          `SELECT * FROM telemetry_events ORDER BY recorded_at ASC ${limitOffset}`,
         )
-        .bindParams(limit, offset)
         .execute();
       return res.rows;
     }),
-    fetchAllPaginated<DispositionRow>(async (limit, offset) => {
+    fetchAllPaginated<DispositionRow>(async (limitOffset) => {
       const res = await sql
         .prepare<DispositionRow>(
-          'SELECT * FROM dispositions ORDER BY signed_at ASC, id ASC LIMIT ? OFFSET ?',
+          `SELECT * FROM dispositions ORDER BY signed_at ASC, id ASC ${limitOffset}`,
         )
-        .bindParams(limit, offset)
         .execute();
       return res.rows;
     }),
@@ -584,21 +590,21 @@ export async function getBatchBundleByCodeOrIssue(
       )
       .bindParams(batchRow.id)
       .execute(),
-    fetchAllPaginated<TelemetryEventRow>(async (limit, offset) => {
+    fetchAllPaginated<TelemetryEventRow>(async (limitOffset) => {
       const res = await sql
         .prepare<TelemetryEventRow>(
-          'SELECT * FROM telemetry_events WHERE batch_id = ? ORDER BY recorded_at ASC LIMIT ? OFFSET ?',
+          `SELECT * FROM telemetry_events WHERE batch_id = ? ORDER BY recorded_at ASC ${limitOffset}`,
         )
-        .bindParams(batchRow.id, limit, offset)
+        .bindParams(batchRow.id)
         .execute();
       return res.rows;
     }),
-    fetchAllPaginated<DispositionRow>(async (limit, offset) => {
+    fetchAllPaginated<DispositionRow>(async (limitOffset) => {
       const res = await sql
         .prepare<DispositionRow>(
-          'SELECT * FROM dispositions WHERE batch_id = ? ORDER BY signed_at ASC, id ASC LIMIT ? OFFSET ?',
+          `SELECT * FROM dispositions WHERE batch_id = ? ORDER BY signed_at ASC, id ASC ${limitOffset}`,
         )
-        .bindParams(batchRow.id, limit, offset)
+        .bindParams(batchRow.id)
         .execute();
       return res.rows;
     }),

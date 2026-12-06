@@ -117,7 +117,11 @@ describe('repository & migrations optimizations', () => {
         };
       }
       if (query.includes('FROM telemetry_events')) {
-        const offset = Number(params[2] ?? 0);
+        expect(query).not.toContain('LIMIT ?');
+        expect(query).not.toContain('OFFSET ?');
+        expect(params).toEqual(['batch-vx-904']);
+        const match = /LIMIT\s+(\d+)\s+OFFSET\s+(\d+)/.exec(query);
+        const offset = match ? Number(match[2]) : 0;
         const count = offset === 0 ? 1000 : 12;
         return {
           rows: Array.from({ length: count }, (_, idx) => ({
