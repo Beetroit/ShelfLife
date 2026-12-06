@@ -79,9 +79,12 @@ export async function evaluateReleaseGate(
     failedChecks.push(
       `Missing Qualified Person (QP) SHA-256 disposition sign-off (${profile.sopCode} Section 4.3)`,
     );
-  } else if (latestDisposition.decision === 'DESTROY') {
+  } else if (
+    latestDisposition.decision === 'DESTROY' ||
+    latestDisposition.decision === 'QUARANTINE'
+  ) {
     failedChecks.push(
-      `Batch disposition is DESTROY (signed by ${latestDisposition.qpDisplayName})`,
+      `Batch disposition is ${latestDisposition.decision} (signed by ${latestDisposition.qpDisplayName}) — release prohibited`,
     );
   }
 

@@ -120,6 +120,9 @@ export interface DispositionHashPayload {
   remainingBudgetPct: number;
   decision: DispositionDecision;
   qpAccountId: string;
+  qpDisplayName: string;
+  rationale: string;
+  sopCitation: string;
   sopPageId: string;
   sopPageVersion: number;
   timestampIso: string;
@@ -127,9 +130,6 @@ export interface DispositionHashPayload {
 
 export interface LedgerDispositionRecord extends DispositionHashPayload {
   id: string;
-  qpDisplayName: string;
-  rationale: string;
-  sopCitation: string;
   recordHash: string;
 }
 

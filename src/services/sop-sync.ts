@@ -175,8 +175,8 @@ export async function readConfluenceSopProperty(
   };
 
   if (useAsUser) {
-    const userResult = await fetchWithClient(true);
-    if (userResult) return userResult;
+    // Enforce user authorization strictly; never escalate to asApp() on failure/403
+    return fetchWithClient(true);
   }
   return fetchWithClient(false);
 }

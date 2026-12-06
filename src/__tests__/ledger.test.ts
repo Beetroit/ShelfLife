@@ -37,6 +37,9 @@ function makeRecord(
       remainingBudgetPct: base.remainingBudgetPct,
       decision: base.decision,
       qpAccountId: base.qpAccountId,
+      qpDisplayName: base.qpDisplayName,
+      rationale: base.rationale,
+      sopCitation: base.sopCitation,
       sopPageId: base.sopPageId,
       sopPageVersion: base.sopPageVersion,
       timestampIso: base.timestampIso,
@@ -146,5 +149,24 @@ describe('ledger: SHA-256 disposition hash chain', () => {
     const res = verifyLedgerChain([tampered]);
     expect(res.valid).toBe(false);
     expect(res.brokenIndex).toBe(0);
+  });
+
+  it('detects tampering when rationale, qpDisplayName, or sopCitation is altered', () => {
+    const r1 = makeRecord('disp-1', GENESIS_HASH);
+    expect(verifyLedgerChain([{ ...r1, rationale: 'Altered rationale' }]).valid).toBe(false);
+    expect(verifyLedgerChain([{ ...r1, qpDisplayName: 'Spoofed Name' }]).valid).toBe(false);
+    expect(verifyLedgerChain([{ ...r1, sopCitation: 'SOP-FAKE-999' }]).valid).toBe(false);
+  });
+
+  it('prevents delimiter ambiguity when pipe characters appear in fields', () => {
+    const r1 = makeRecord('disp-1', GENESIS_HASH, {
+      qpAccountId: 'acct|1',
+      rationale: 'foo',
+    });
+    const r2 = makeRecord('disp-1', GENESIS_HASH, {
+      qpAccountId: 'acct',
+      rationale: '1|foo',
+    });
+    expect(r1.recordHash).not.toBe(r2.recordHash);
   });
 });

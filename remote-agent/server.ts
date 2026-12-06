@@ -8,11 +8,72 @@ const PORT = Number(process.env.PORT ?? 8787);
 const FORGE_APP_ID =
   process.env.FORGE_APP_ID ??
   'ari:cloud:ecosystem::app/ca60d385-64f2-4265-98cd-c742e2fa0d7c';
-const FORGE_BRIDGE_URL = process.env.FORGE_BRIDGE_URL ?? '';
-const FORGE_BRIDGE_SECRET = process.env.SHELFLIFE_A2A_SECRET ?? '';
+const FORGE_BRIDGE_URL = (process.env.FORGE_BRIDGE_URL ?? '').trim();
+const FORGE_BRIDGE_MAP_RAW = (process.env.FORGE_BRIDGE_MAP_JSON ?? '').trim();
+const FORGE_ALLOW_SINGLE_TENANT_FALLBACK =
+  process.env.FORGE_ALLOW_SINGLE_TENANT_FALLBACK === 'true';
+const FORGE_BRIDGE_SECRET = (process.env.SHELFLIFE_A2A_SECRET ?? '').trim();
 const JWKS_URL =
   process.env.FORGE_JWKS_URL ??
   'https://forge.cdn.prod.atlassian-dev.net/.well-known/jwks.json';
+const MAX_JSON_RPC_BYTES = 65_536;
+
+interface ForgeTokenPayload extends jose.JWTPayload {
+  app?: { id?: string; installationId?: string };
+  context?: { cloudId?: string };
+}
+
+function isAllowedForgeBridgeUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    return (
+      parsed.hostname.endsWith('.atlassian-dev.net') ||
+      parsed.hostname.endsWith('.atlassian.net')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function parseBridgeMap(rawJson: string): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!rawJson) return map;
+  const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+  for (const [tenantKey, urlVal] of Object.entries(parsed)) {
+    if (typeof urlVal === 'string' && isAllowedForgeBridgeUrl(urlVal.trim())) {
+      map.set(tenantKey.trim(), urlVal.trim());
+    }
+  }
+  return map;
+}
+
+const TENANT_BRIDGE_MAP = parseBridgeMap(FORGE_BRIDGE_MAP_RAW);
+
+function resolveTenantBridgeUrl(payload: ForgeTokenPayload): string | null {
+  const tenantIds = [
+    payload.context?.cloudId,
+    payload.app?.installationId,
+  ].filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+
+  for (const tid of tenantIds) {
+    const mapped = TENANT_BRIDGE_MAP.get(tid);
+    if (mapped) return mapped;
+  }
+
+  if (
+    FORGE_ALLOW_SINGLE_TENANT_FALLBACK &&
+    FORGE_BRIDGE_URL &&
+    isAllowedForgeBridgeUrl(FORGE_BRIDGE_URL)
+  ) {
+    return FORGE_BRIDGE_URL;
+  }
+  return null;
+}
+
+function escapeMarkdown(text: string): string {
+  return text.replace(/[\\`*_{}[\]()#+\-.!|<>]/g, '\\$&');
+}
 
 const jwks = jose.createRemoteJWKSet(new URL(JWKS_URL));
 
@@ -110,7 +171,7 @@ type BridgeResponse = BridgeSingleBatchResponse | BridgeCorridorResponse;
 
 async function verifyForgeInvocationToken(
   authHeader: string | undefined,
-): Promise<jose.JWTPayload> {
+): Promise<ForgeTokenPayload> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     throw new Error('Missing Bearer Forge Invocation Token.');
   }
@@ -118,8 +179,9 @@ async function verifyForgeInvocationToken(
   const { payload } = await jose.jwtVerify(token, jwks, {
     issuer: 'forge/invocation-token',
     audience: FORGE_APP_ID,
+    algorithms: ['RS256'],
   });
-  return payload;
+  return payload as ForgeTokenPayload;
 }
 
 function extractMessageText(params: JsonRpcRequest['params']): string {
@@ -132,17 +194,16 @@ function extractMessageText(params: JsonRpcRequest['params']): string {
 
 async function fetchDeterministicForensics(
   messageText: string,
+  bridgeUrl: string | null,
 ): Promise<BridgeResponse | null> {
-  if (!FORGE_BRIDGE_URL) {
+  if (!bridgeUrl || !FORGE_BRIDGE_SECRET) {
     return null;
   }
-  const res = await fetch(FORGE_BRIDGE_URL, {
+  const res = await fetch(bridgeUrl, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      ...(FORGE_BRIDGE_SECRET
-        ? { 'x-shelflife-secret': FORGE_BRIDGE_SECRET }
-        : {}),
+      'x-shelflife-secret': FORGE_BRIDGE_SECRET,
     },
     body: JSON.stringify({ messageText }),
     signal: AbortSignal.timeout(8000),
@@ -194,7 +255,7 @@ function formatForensicsMarkdown(
 
   return [
     `### 🧬 ShelfLife Commander — Active Cold-Chain Corridors`,
-    `Prompt: _${messageText.slice(0, 180)}_`,
+    `Prompt: _${escapeMarkdown(messageText.slice(0, 180))}_`,
     `<details open>\n<summary>Active Shipments (${data.batches.length})</summary>\n\n${rows || 'No batches seeded yet.'}\n\n</details>`,
   ].join('\n\n');
 }
@@ -231,25 +292,50 @@ app.get('/.well-known/agent.json', (c) => c.json(agentCard));
 app.get('/.well-known/agent-card.json', (c) => c.json(agentCard));
 
 app.post('/a2a/json-rpc', async (c) => {
+  let tokenPayload: ForgeTokenPayload;
   try {
-    await verifyForgeInvocationToken(c.req.header('authorization'));
+    tokenPayload = await verifyForgeInvocationToken(c.req.header('authorization'));
   } catch (err: unknown) {
+    console.warn('Forge FIT verification failed:', err instanceof Error ? err.message : err);
     return c.json(
       {
         jsonrpc: '2.0',
         id: null,
         error: {
           code: -32001,
-          message: err instanceof Error ? err.message : 'Unauthorized',
+          message: 'Unauthorized',
         },
       },
       401,
     );
   }
 
+  const tenantBridgeUrl = resolveTenantBridgeUrl(tokenPayload);
+  if (!tenantBridgeUrl) {
+    return c.json(
+      {
+        jsonrpc: '2.0',
+        id: null,
+        error: {
+          code: -32003,
+          message: 'Tenant bridge mapping not configured.',
+        },
+      },
+      403,
+    );
+  }
+
+  const rawBody = await c.req.text();
+  if (Buffer.byteLength(rawBody, 'utf8') > MAX_JSON_RPC_BYTES) {
+    return c.json(
+      { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request body too large' } },
+      413,
+    );
+  }
+
   let rpc: JsonRpcRequest;
   try {
-    rpc = (await c.req.json()) as JsonRpcRequest;
+    rpc = JSON.parse(rawBody || '{}') as JsonRpcRequest;
   } catch {
     return c.json(
       { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON' } },
@@ -265,7 +351,7 @@ app.post('/a2a/json-rpc', async (c) => {
 
   let forensics: BridgeResponse | null = null;
   try {
-    forensics = await fetchDeterministicForensics(messageText);
+    forensics = await fetchDeterministicForensics(messageText, tenantBridgeUrl);
   } catch (err: unknown) {
     console.warn('Forge bridge fetch failed:', err);
   }

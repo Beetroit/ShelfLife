@@ -10,7 +10,14 @@ import {
   listAllBatchBundles,
   listAllDispositionsChronological,
   listColdDepots,
+  setSetting,
 } from '../db/repository';
+import {
+  assertAdminAuthorized,
+  assertIssueAccess,
+  assertQpAuthorized,
+  isCallerJiraAdmin,
+} from '../services/authz';
 import { seedDemoCrisisWorld } from '../services/demo-seeder';
 import { recordSignedDisposition } from '../services/disposition-service';
 import { evaluateReleaseGate } from '../services/release-gate';
@@ -39,13 +46,13 @@ async function getSafeWebtriggerUrl(): Promise<string | null> {
   }
 }
 
-async function buildDashboardPayload() {
+async function buildDashboardPayload(isAdmin: boolean) {
   const [bundles, depots, allDispositions, webtriggerUrl, sopPageId, sopPageTitle, siteBaseUrl] =
     await Promise.all([
       listAllBatchBundles(),
       listColdDepots(),
       listAllDispositionsChronological(),
-      getSafeWebtriggerUrl(),
+      isAdmin ? getSafeWebtriggerUrl() : Promise.resolve(null),
       getSetting('sop_page_id'),
       getSetting('sop_page_title'),
       getSetting('site_base_url'),
@@ -83,6 +90,7 @@ async function buildDashboardPayload() {
 
   return {
     ok: true,
+    isAdmin,
     kpis: {
       totalBatches,
       activeExcursions,
@@ -108,30 +116,52 @@ uiResolver.define('healthCheck', async () => {
 });
 
 uiResolver.define('getDashboardState', async () => {
-  return buildDashboardPayload();
+  const isAdmin = await isCallerJiraAdmin();
+  return buildDashboardPayload(isAdmin);
 });
 
-uiResolver.define('launchDemoCrisisWorld', async () => {
-  const seedResult = await seedDemoCrisisWorld(async (batches, depots, siteBaseUrl) => {
-    return syncBatchesAndDepotsToTwg(
-      batches.map((b) => {
-        const profile = getDrugProfile(b.drugClass);
-        return {
-          batch: b,
-          riskLabel: b.status,
-          summaryText: `Batch ${b.batchCode} (${b.productName}) ${b.originHub}->${b.destHub}, ${b.doses} doses ($${b.valueUsd}), ${profile.sopCode} ${profile.sopSection}.`,
-        };
-      }),
-      depots,
-      siteBaseUrl,
-    );
-  });
+uiResolver.define('launchDemoCrisisWorld', async (req) => {
+  const ctx = (req.context ?? {}) as ResolverContext;
+  const admin = await assertAdminAuthorized(ctx.accountId);
+  const seedResult = await seedDemoCrisisWorld(
+    async (batches, depots, siteBaseUrl) => {
+      return syncBatchesAndDepotsToTwg(
+        batches.map((b) => {
+          const profile = getDrugProfile(b.drugClass);
+          return {
+            batch: b,
+            riskLabel: b.status,
+            summaryText: `Batch ${b.batchCode} (${b.productName}) ${b.originHub}->${b.destHub}, ${b.doses} doses ($${b.valueUsd}), ${profile.sopCode} ${profile.sopSection}.`,
+          };
+        }),
+        depots,
+        siteBaseUrl,
+      );
+    },
+    admin.accountId,
+  );
 
-  const dashboard = await buildDashboardPayload();
+  const dashboard = await buildDashboardPayload(true);
   return {
     ...dashboard,
     seedResult,
   };
+});
+
+uiResolver.define('updateQpConfig', async (req) => {
+  const ctx = (req.context ?? {}) as ResolverContext;
+  await assertAdminAuthorized(ctx.accountId);
+  const payload = (req.payload ?? {}) as {
+    qpGroupName?: string;
+    qpAccountIds?: string;
+  };
+  if (typeof payload.qpGroupName === 'string') {
+    await setSetting('qp_group_name', payload.qpGroupName.trim().slice(0, 128));
+  }
+  if (typeof payload.qpAccountIds === 'string') {
+    await setSetting('qp_account_ids', payload.qpAccountIds.trim().slice(0, 2000));
+  }
+  return { ok: true };
 });
 
 uiResolver.define('injectCrisisSpike', async (req) => {
@@ -141,8 +171,12 @@ uiResolver.define('injectCrisisSpike', async (req) => {
     durationMins?: number;
     location?: string;
   };
+  const batchCode = (payload.batchCode ?? 'VX-904').trim();
+  const targetBundle = await getBatchBundleByCodeOrIssue(batchCode);
+  await assertIssueAccess(targetBundle?.batch.jiraIssueKey, 'EDIT_ISSUES');
+
   const ingestion = await ingestTelemetryEvent({
-    batchCode: payload.batchCode ?? 'VX-904',
+    batchCode,
     sensorId: 'REEFER-R42',
     tempC: typeof payload.tempC === 'number' ? payload.tempC : 11.4,
     ambientC: 38.0,
@@ -150,7 +184,8 @@ uiResolver.define('injectCrisisSpike', async (req) => {
     location: payload.location ?? 'Lagos Airport Tarmac (Compressor Fault)',
     source: 'COMMAND_TOWER_SIM',
   });
-  const dashboard = await buildDashboardPayload();
+  const isAdmin = await isCallerJiraAdmin();
+  const dashboard = await buildDashboardPayload(isAdmin);
   return {
     ...dashboard,
     ingestion,
@@ -169,8 +204,8 @@ uiResolver.define('verifyAuditChain', async () => {
 uiResolver.define('getIssuePanelState', async (req) => {
   const ctx = (req.context ?? {}) as ResolverContext;
   const payload = (req.payload ?? {}) as { batchCode?: string };
-  const target =
-    payload.batchCode?.trim() || ctx.extension?.issue?.key?.trim() || 'VX-904';
+  const contextIssueKey = ctx.extension?.issue?.key?.trim();
+  const target = payload.batchCode?.trim() || contextIssueKey || 'VX-904';
 
   const bundle = await getBatchBundleByCodeOrIssue(target);
   if (!bundle) {
@@ -180,6 +215,9 @@ uiResolver.define('getIssuePanelState', async (req) => {
       target,
       message: 'No cold-chain batch is linked to this Jira issue yet. Launch Demo Crisis World from ShelfLife Command Tower.',
     };
+  }
+  if (bundle.batch.jiraIssueKey && bundle.batch.jiraIssueKey !== contextIssueKey) {
+    await assertIssueAccess(bundle.batch.jiraIssueKey, 'BROWSE_PROJECTS');
   }
 
   const profile = getDrugProfile(bundle.batch.drugClass);
@@ -226,8 +264,12 @@ uiResolver.define('getIssuePanelState', async (req) => {
 uiResolver.define('testReleaseGate', async (req) => {
   const ctx = (req.context ?? {}) as ResolverContext;
   const payload = (req.payload ?? {}) as { batchCode?: string };
-  const target = payload.batchCode?.trim() || ctx.extension?.issue?.key?.trim() || 'VX-904';
+  const contextIssueKey = ctx.extension?.issue?.key?.trim();
+  const target = payload.batchCode?.trim() || contextIssueKey || 'VX-904';
   const evaluation = await evaluateReleaseGate(target);
+  if (evaluation.jiraIssueKey && evaluation.jiraIssueKey !== contextIssueKey) {
+    await assertIssueAccess(evaluation.jiraIssueKey, 'BROWSE_PROJECTS');
+  }
   return { ok: true, evaluation };
 });
 
@@ -246,11 +288,17 @@ uiResolver.define('signDisposition', async (req) => {
   if (decision !== 'REROUTE' && decision !== 'QUARANTINE' && decision !== 'DESTROY') {
     return { ok: false, error: 'Invalid disposition decision.' };
   }
+  const bundle = await getBatchBundleByCodeOrIssue(target);
+  if (!bundle) {
+    return { ok: false, error: `Batch "${target}" not found.` };
+  }
+  const qp = await assertQpAuthorized(ctx.accountId, bundle.batch.jiraIssueKey);
   const result = await recordSignedDisposition({
-    batchCodeOrIssueKey: target,
+    batchCodeOrIssueKey: bundle.batch.batchCode,
     decision: decision as DispositionDecision,
     rationale: payload.rationale?.trim() || `Authorized ${decision} via Thermal Heartbeat Panel`,
-    qpAccountId: ctx.accountId ?? 'system-qp',
+    qpAccountId: qp.accountId,
+    qpDisplayName: qp.displayName,
   });
   return result;
 });

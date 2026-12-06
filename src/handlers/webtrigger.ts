@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { WebTriggerRequest, WebTriggerResponse } from '@forge/api';
 import { calculateBatchThermalState, getDrugProfile } from '../core/thermodynamics';
 import type { BatchThermalState } from '../core/types';
@@ -31,19 +31,88 @@ export interface TelemetryIngestionResult {
   thermalState: BatchThermalState;
 }
 
-const CORS_HEADERS: Record<string, string[]> = {
-  'Content-Type': ['application/json'],
-  'Access-Control-Allow-Origin': ['*'],
-  'Access-Control-Allow-Methods': ['POST, OPTIONS'],
-  'Access-Control-Allow-Headers': ['Content-Type'],
-};
+const MAX_TELEMETRY_BODY_BYTES = 16_384;
+const SIGNATURE_MAX_SKEW_SECONDS = 300;
+
+function getAllowedCorsHeaders(): Record<string, string[]> {
+  const allowedOrigin =
+    process.env.SHELFLIFE_ALLOWED_ORIGIN?.trim() || 'https://shelflife.ckellz.dev';
+  return {
+    'Content-Type': ['application/json'],
+    'Access-Control-Allow-Origin': [allowedOrigin],
+    'Access-Control-Allow-Methods': ['POST, OPTIONS'],
+    'Access-Control-Allow-Headers': [
+      'Content-Type, Authorization, X-Shelflife-Secret, X-Shelflife-Signature',
+    ],
+    Vary: ['Origin'],
+  };
+}
 
 function jsonResponse(statusCode: number, body: Record<string, unknown>): WebTriggerResponse {
   return {
     statusCode,
-    headers: CORS_HEADERS,
+    headers: getAllowedCorsHeaders(),
     body: JSON.stringify(body),
   };
+}
+
+function getHeaderCaseInsensitive(
+  headers: Record<string, string[]> | undefined,
+  name: string,
+): string | undefined {
+  if (!headers) return undefined;
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === target && v.length > 0) {
+      return v[0];
+    }
+  }
+  return undefined;
+}
+
+function timingSafeStringMatch(provided: string | undefined, expected: string): boolean {
+  if (!provided) return false;
+  const a = createHash('sha256').update(provided, 'utf8').digest();
+  const b = createHash('sha256').update(expected, 'utf8').digest();
+  return timingSafeEqual(a, b);
+}
+
+function verifyTelemetryAuth(
+  headers: Record<string, string[]> | undefined,
+  rawBody: string,
+  secret: string,
+): boolean {
+  const sigHeader = getHeaderCaseInsensitive(headers, 'x-shelflife-signature')?.trim();
+  if (sigHeader) {
+    const parts = Object.fromEntries(
+      sigHeader.split(',').map((part) => {
+        const idx = part.indexOf('=');
+        return idx === -1 ? [part.trim(), ''] : [part.slice(0, idx).trim(), part.slice(idx + 1).trim()];
+      }),
+    );
+    const ts = Number(parts.t);
+    const sig = parts.v1;
+    if (!Number.isFinite(ts) || !sig) return false;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (Math.abs(nowSec - ts) > SIGNATURE_MAX_SKEW_SECONDS) return false;
+    const expectedHmac = createHmac('sha256', secret)
+      .update(`${ts}.${rawBody}`, 'utf8')
+      .digest('hex');
+    return timingSafeStringMatch(sig, expectedHmac);
+  }
+
+  const secretHeader = getHeaderCaseInsensitive(headers, 'x-shelflife-secret')?.trim();
+  if (secretHeader && timingSafeStringMatch(secretHeader, secret)) {
+    return true;
+  }
+
+  const authHeader = getHeaderCaseInsensitive(headers, 'authorization')?.trim();
+  if (authHeader?.startsWith('Bearer ')) {
+    const token = authHeader.slice('Bearer '.length).trim();
+    return timingSafeStringMatch(token, secret);
+  }
+
+  return false;
 }
 
 /**
@@ -54,6 +123,9 @@ export async function ingestTelemetryEvent(
   payload: TelemetryIngestionPayload,
 ): Promise<TelemetryIngestionResult> {
   const normalizedCode = payload.batchCode.trim().toUpperCase();
+  if (!normalizedCode || normalizedCode.length > 32) {
+    throw new Error('Invalid batchCode.');
+  }
   const bundle = await getBatchBundleByCodeOrIssue(normalizedCode);
   if (!bundle) {
     throw new Error(`Batch "${normalizedCode}" was not found. Seed Demo World first.`);
@@ -63,6 +135,12 @@ export async function ingestTelemetryEvent(
     throw new Error(`Invalid tempC reading: ${String(payload.tempC)}`);
   }
 
+  const ambientC =
+    payload.ambientC !== undefined ? payload.ambientC : 38.0;
+  if (!Number.isFinite(ambientC) || ambientC < -100 || ambientC > 85) {
+    throw new Error(`Invalid ambientC reading: ${String(payload.ambientC)}`);
+  }
+
   const durationMins =
     payload.durationMins !== undefined &&
     Number.isFinite(payload.durationMins) &&
@@ -70,20 +148,20 @@ export async function ingestTelemetryEvent(
       ? Math.min(1440, Math.round(payload.durationMins))
       : 30;
 
-  const sensorId = (payload.sensorId ?? 'REEFER-R42').trim() || 'REEFER-R42';
-  const ambientC =
-    payload.ambientC !== undefined && Number.isFinite(payload.ambientC)
-      ? payload.ambientC
-      : 38.0;
-  const location = (payload.location ?? 'Lagos Tarmac Apron').trim() || 'Lagos Tarmac Apron';
-  const source = (payload.source ?? 'WEBHOOK').trim() || 'WEBHOOK';
+  const sensorId = ((payload.sensorId ?? 'REEFER-R42').trim() || 'REEFER-R42').slice(0, 64);
+  const location = ((payload.location ?? 'Lagos Tarmac Apron').trim() || 'Lagos Tarmac Apron').slice(0, 96);
+  const source = ((payload.source ?? 'WEBHOOK').trim() || 'WEBHOOK').slice(0, 32);
   const recordedAtIso = new Date().toISOString();
 
   // 15-second dedupe bucket when caller omits an explicit eventId
   const timeBucket = Math.floor(Date.now() / 15000);
-  const dedupeKey =
+  const rawDedupeKey =
     payload.eventId?.trim() ||
     `${bundle.batch.batchCode}:${sensorId}:${payload.tempC.toFixed(2)}:${durationMins}:${timeBucket}`;
+  const dedupeKey =
+    rawDedupeKey.length <= 128
+      ? rawDedupeKey
+      : createHash('sha256').update(rawDedupeKey, 'utf8').digest('hex');
 
   const id = `ev-${randomUUID()}`;
   const { inserted } = await insertTelemetryEventIdempotent({
@@ -171,19 +249,52 @@ export async function ingestTelemetryEvent(
 export async function handleTelemetryWebtrigger(
   request: WebTriggerRequest,
 ): Promise<WebTriggerResponse> {
+  if ((request.method as string) === 'OPTIONS') {
+    return {
+      statusCode: 204,
+      headers: getAllowedCorsHeaders(),
+      body: '',
+    };
+  }
+
   if (request.method !== 'POST') {
     return jsonResponse(405, { ok: false, error: 'Method not allowed; use POST.' });
   }
 
-  try {
-    const parsed = JSON.parse(request.body || '{}') as Partial<TelemetryIngestionPayload>;
-    if (!parsed.batchCode || typeof parsed.batchCode !== 'string') {
-      return jsonResponse(400, { ok: false, error: 'Missing required string field: batchCode.' });
-    }
-    if (typeof parsed.tempC !== 'number') {
-      return jsonResponse(400, { ok: false, error: 'Missing required numeric field: tempC.' });
-    }
+  const configuredSecret = process.env.SHELFLIFE_TELEMETRY_SECRET?.trim();
+  if (!configuredSecret) {
+    return jsonResponse(503, { ok: false, error: 'Telemetry webhook authentication is not configured.' });
+  }
 
+  const rawBody = request.body ?? '';
+  if (Buffer.byteLength(rawBody, 'utf8') > MAX_TELEMETRY_BODY_BYTES) {
+    return jsonResponse(413, { ok: false, error: 'Payload too large.' });
+  }
+
+  const contentType = getHeaderCaseInsensitive(request.headers, 'content-type') ?? '';
+  if (!contentType.toLowerCase().includes('application/json')) {
+    return jsonResponse(415, { ok: false, error: 'Content-Type must be application/json.' });
+  }
+
+  if (!verifyTelemetryAuth(request.headers, rawBody, configuredSecret)) {
+    return jsonResponse(401, { ok: false, error: 'Unauthorized telemetry caller.' });
+  }
+
+  let parsed: Partial<TelemetryIngestionPayload>;
+  try {
+    parsed = JSON.parse(rawBody || '{}') as Partial<TelemetryIngestionPayload>;
+  } catch {
+    return jsonResponse(400, { ok: false, error: 'Invalid JSON payload.' });
+  }
+
+  if (!parsed.batchCode || typeof parsed.batchCode !== 'string') {
+    return jsonResponse(400, { ok: false, error: 'Missing required string field: batchCode.' });
+  }
+  if (typeof parsed.tempC !== 'number') {
+    return jsonResponse(400, { ok: false, error: 'Missing required numeric field: tempC.' });
+  }
+
+  try {
     const result = await ingestTelemetryEvent({
       batchCode: parsed.batchCode,
       sensorId: parsed.sensorId,
@@ -197,8 +308,14 @@ export async function handleTelemetryWebtrigger(
 
     return jsonResponse(200, result as unknown as Record<string, unknown>);
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Telemetry ingestion failed.';
-    const status = message.includes('was not found') ? 404 : 400;
-    return jsonResponse(status, { ok: false, error: message });
+    const message = err instanceof Error ? err.message : '';
+    if (message.includes('was not found')) {
+      return jsonResponse(404, { ok: false, error: 'Batch was not found.' });
+    }
+    if (message.startsWith('Invalid ')) {
+      return jsonResponse(400, { ok: false, error: message });
+    }
+    console.error('Telemetry webtrigger error:', err);
+    return jsonResponse(500, { ok: false, error: 'Telemetry ingestion failed.' });
   }
 }

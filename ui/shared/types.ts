@@ -106,6 +106,7 @@ export interface DashboardBatchItem {
 
 export interface DashboardPayload {
   ok: boolean;
+  isAdmin?: boolean;
   kpis: {
     totalBatches: number;
     activeExcursions: number;

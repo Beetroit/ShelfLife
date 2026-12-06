@@ -29,8 +29,8 @@ export interface RecordDispositionResult {
 }
 
 async function resolveCallerDisplayName(accountId: string): Promise<string> {
-  if (!accountId || accountId === 'system-qp') {
-    return 'Authorized Qualified Person (QP)';
+  if (!accountId) {
+    throw new Error('Authenticated qpAccountId is required.');
   }
   try {
     const res = await api.asApp().requestJira(route`/rest/api/3/user?accountId=${accountId}`);
@@ -44,6 +44,11 @@ async function resolveCallerDisplayName(accountId: string): Promise<string> {
   return `QP (${accountId.slice(0, 12)})`;
 }
 
+function isDuplicatePrevHashError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /duplicate|uq_disp_prev_hash|ER_DUP_ENTRY|UNIQUE constraint/i.test(msg);
+}
+
 /**
  * Records a SHA-256 hash-chained QP disposition in Forge SQL,
  * updates batch status, syncs Teamwork Graph, and posts a signed audit comment to Jira.
@@ -51,7 +56,21 @@ async function resolveCallerDisplayName(accountId: string): Promise<string> {
 export async function recordSignedDisposition(
   input: RecordDispositionInput,
 ): Promise<RecordDispositionResult> {
-  const bundle = await getBatchBundleByCodeOrIssue(input.batchCodeOrIssueKey);
+  if (!input.qpAccountId || input.qpAccountId === 'system-qp') {
+    throw new Error('Authenticated Qualified Person accountId is required.');
+  }
+
+  const cleanRationale = input.rationale.trim();
+  if (!cleanRationale || cleanRationale.length > 2000) {
+    throw new Error('Disposition rationale must be between 1 and 2000 characters.');
+  }
+
+  const [bundle, resolvedDisplayName] = await Promise.all([
+    getBatchBundleByCodeOrIssue(input.batchCodeOrIssueKey),
+    input.qpDisplayName?.trim()
+      ? Promise.resolve(input.qpDisplayName.trim())
+      : resolveCallerDisplayName(input.qpAccountId),
+  ]);
   if (!bundle) {
     throw new Error(`Batch "${input.batchCodeOrIssueKey}" not found.`);
   }
@@ -64,44 +83,68 @@ export async function recordSignedDisposition(
     bundle.events,
   );
 
-  const prevHash = (await getLatestDispositionHash()) ?? GENESIS_HASH;
-  const timestampIso = new Date().toISOString();
   const sopPageId = bundle.batch.sopPageId ?? 'sop-local-104';
   const sopPageVersion = bundle.batch.sopPageVersion ?? 1;
   const sopCitation = `${profile.sopCode} ${profile.sopSection}`;
-  const qpDisplayName =
-    input.qpDisplayName?.trim() || (await resolveCallerDisplayName(input.qpAccountId));
+  const qpDisplayName = resolvedDisplayName;
 
-  const recordHash = createDispositionHash({
-    prevHash,
-    batchId: bundle.batch.id,
-    mktC: thermalState.cumulativeMktC,
-    remainingBudgetPct: thermalState.remainingBudgetPct,
-    decision: input.decision,
-    qpAccountId: input.qpAccountId,
-    sopPageId,
-    sopPageVersion,
-    timestampIso,
-  });
+  // Bounded optimistic retry loop guards prev_hash linkage against concurrent sign-offs
+  let record: LedgerDispositionRecord | null = null;
+  let prevHash = GENESIS_HASH;
+  let recordHash = '';
+  let timestampIso = '';
 
-  const record: LedgerDispositionRecord = {
-    id: `disp-${randomUUID()}`,
-    batchId: bundle.batch.id,
-    decision: input.decision,
-    mktC: thermalState.cumulativeMktC,
-    remainingBudgetPct: thermalState.remainingBudgetPct,
-    qpAccountId: input.qpAccountId,
-    qpDisplayName,
-    rationale: input.rationale.trim(),
-    sopCitation,
-    sopPageId,
-    sopPageVersion,
-    prevHash,
-    recordHash,
-    timestampIso,
-  };
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    prevHash = (await getLatestDispositionHash()) ?? GENESIS_HASH;
+    timestampIso = new Date().toISOString();
+    recordHash = createDispositionHash({
+      prevHash,
+      batchId: bundle.batch.id,
+      mktC: thermalState.cumulativeMktC,
+      remainingBudgetPct: thermalState.remainingBudgetPct,
+      decision: input.decision,
+      qpAccountId: input.qpAccountId,
+      qpDisplayName,
+      rationale: cleanRationale,
+      sopCitation,
+      sopPageId,
+      sopPageVersion,
+      timestampIso,
+    });
 
-  await insertDisposition(record);
+    const candidate: LedgerDispositionRecord = {
+      id: `disp-${randomUUID()}`,
+      batchId: bundle.batch.id,
+      decision: input.decision,
+      mktC: thermalState.cumulativeMktC,
+      remainingBudgetPct: thermalState.remainingBudgetPct,
+      qpAccountId: input.qpAccountId,
+      qpDisplayName,
+      rationale: cleanRationale,
+      sopCitation,
+      sopPageId,
+      sopPageVersion,
+      prevHash,
+      recordHash,
+      timestampIso,
+    };
+
+    try {
+      await insertDisposition(candidate);
+      record = candidate;
+      break;
+    } catch (err: unknown) {
+      if (attempt < maxAttempts && isDuplicatePrevHashError(err)) {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  if (!record) {
+    throw new Error('Failed to append disposition to SHA-256 ledger after concurrent retries.');
+  }
 
   const nextStatus =
     input.decision === 'DESTROY'

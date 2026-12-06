@@ -93,6 +93,8 @@
       <div class="box">
         <label for="webhookUrl">Forge Telemetry Webtrigger URL (copied from ShelfLife Command Tower)</label>
         <input id="webhookUrl" type="url" placeholder="https://.../x1/..." />
+        <label for="webhookSecret" style="margin-top:10px;display:block;">Telemetry Secret (X-Shelflife-Secret)</label>
+        <input id="webhookSecret" type="password" placeholder="Configured SHELFLIFE_TELEMETRY_SECRET" />
       </div>
 
       <div class="grid">
@@ -184,10 +186,24 @@
     tabs.forEach(t => t.addEventListener('click', () => activateTab(t.dataset.tab)));
     if (location.hash === '#docs') activateTab('docs');
 
+    function isAllowedWebhookUrl(raw) {
+      try {
+        const u = new URL(raw);
+        return (
+          u.protocol === 'https:' &&
+          (u.hostname.endsWith('.atlassian-dev.net') || u.hostname.endsWith('.atlassian.net'))
+        );
+      } catch {
+        return false;
+      }
+    }
+
     const params = new URLSearchParams(location.search);
     const webhookInput = document.getElementById('webhookUrl');
-    if (params.get('webhook')) {
-      webhookInput.value = params.get('webhook');
+    const webhookSecretInput = document.getElementById('webhookSecret');
+    const paramWebhook = params.get('webhook');
+    if (paramWebhook && isAllowedWebhookUrl(paramWebhook)) {
+      webhookInput.value = paramWebhook;
     }
 
     const tempSlider = document.getElementById('tempSlider');
@@ -208,8 +224,13 @@
       const url = webhookInput.value.trim();
       const statusEl = document.getElementById('sendStatus');
       const outEl = document.getElementById('responseOutput');
-      if (!url) {
-        statusEl.textContent = 'Please paste your Forge Webtrigger URL first.';
+      if (!url || !isAllowedWebhookUrl(url)) {
+        statusEl.textContent = 'Please enter a valid https://*.atlassian-dev.net or *.atlassian.net Forge Webtrigger URL.';
+        return;
+      }
+      const secret = webhookSecretInput.value.trim();
+      if (!secret) {
+        statusEl.textContent = 'Please enter the Telemetry Secret (SHELFLIFE_TELEMETRY_SECRET).';
         return;
       }
       if (typeof overrideTemp === 'number') {
@@ -230,7 +251,10 @@
       try {
         const res = await fetch(url, {
           method: 'POST',
-          headers: { 'Content-Type': 'text/plain' },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Shelflife-Secret': secret
+          },
           body: JSON.stringify(payload)
         });
         const text = await res.text();

@@ -249,9 +249,10 @@ export async function getConnectedStakeholders(params: {
   // Fallback to Confluence / Jira REST APIs if TWG didn't resolve owner name
   if (sopOwnerName.startsWith('QA Stability Lead') && sopOwnerAccountId) {
     try {
-      const userRes = await api
-        .asApp()
-        .requestJira(route`/rest/api/3/user?accountId=${sopOwnerAccountId}`);
+      const jiraClient = params.useAsUser ? api.asUser() : api.asApp();
+      const userRes = await jiraClient.requestJira(
+        route`/rest/api/3/user?accountId=${sopOwnerAccountId}`,
+      );
       if (userRes.ok) {
         const userJson = (await userRes.json()) as { displayName?: string };
         if (userJson.displayName) {

@@ -1,10 +1,19 @@
-import { describe, expect, it, vi } from 'vitest';
+import { createHmac } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { handleA2aBridgeWebtrigger } from '../handlers/a2a-bridge';
 import { isReleaseTransitionStatus } from '../handlers/workflow-validator';
 import { handleTelemetryWebtrigger } from '../handlers/webtrigger';
+import { evaluateReleaseGate } from '../services/release-gate';
+import type { WebTriggerRequest } from '@forge/api';
+import type { LedgerDispositionRecord } from '../core/types';
+import type { BatchBundle } from '../db/repository';
+
+const mockGetBatchBundle = vi.fn(async (): Promise<BatchBundle | null> => null);
+const mockListDispositions = vi.fn(async (): Promise<LedgerDispositionRecord[]> => []);
 
 vi.mock('../db/repository', () => ({
-  getBatchBundleByCodeOrIssue: vi.fn(async () => null),
-  listAllDispositionsChronological: vi.fn(async () => []),
+  getBatchBundleByCodeOrIssue: () => mockGetBatchBundle(),
+  listAllDispositionsChronological: () => mockListDispositions(),
   insertTelemetryEventIdempotent: vi.fn(async () => ({ inserted: true })),
   updateBatchStatusAndIssue: vi.fn(async () => undefined),
   getSetting: vi.fn(async () => null),
@@ -13,7 +22,24 @@ vi.mock('../db/repository', () => ({
   listColdDepots: vi.fn(async () => []),
 }));
 
-describe('workflow-validator & webtrigger guards', () => {
+describe('workflow-validator, release-gate & webtrigger guards', () => {
+  const prevTelemetrySecret = process.env.SHELFLIFE_TELEMETRY_SECRET;
+  const prevA2aSecret = process.env.SHELFLIFE_A2A_SECRET;
+
+  beforeEach(() => {
+    process.env.SHELFLIFE_TELEMETRY_SECRET = 'test-telemetry-secret';
+    process.env.SHELFLIFE_A2A_SECRET = 'test-a2a-secret';
+    mockGetBatchBundle.mockResolvedValue(null);
+    mockListDispositions.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    if (prevTelemetrySecret === undefined) delete process.env.SHELFLIFE_TELEMETRY_SECRET;
+    else process.env.SHELFLIFE_TELEMETRY_SECRET = prevTelemetrySecret;
+    if (prevA2aSecret === undefined) delete process.env.SHELFLIFE_A2A_SECRET;
+    else process.env.SHELFLIFE_A2A_SECRET = prevA2aSecret;
+  });
+
   it.each(['Done', 'Released', 'Release', 'Shipped', 'Completed', 'Closed'])(
     'identifies "%s" as a release transition status',
     (status) => {
@@ -28,7 +54,19 @@ describe('workflow-validator & webtrigger guards', () => {
     },
   );
 
-  it('rejects non-POST methods with 405 and includes CORS headers', async () => {
+  it('handles OPTIONS preflight with allowlisted CORS origin (not wildcard)', async () => {
+    const res = await handleTelemetryWebtrigger({
+      method: 'OPTIONS' as WebTriggerRequest['method'],
+      headers: {},
+      queryParameters: {},
+      path: '/',
+      body: '',
+    });
+    expect(res.statusCode).toBe(204);
+    expect(res.headers?.['Access-Control-Allow-Origin']).toEqual(['https://shelflife.ckellz.dev']);
+  });
+
+  it('rejects non-POST methods with 405 and allowlisted CORS headers', async () => {
     const res = await handleTelemetryWebtrigger({
       method: 'GET',
       headers: {},
@@ -37,13 +75,76 @@ describe('workflow-validator & webtrigger guards', () => {
       body: '',
     });
     expect(res.statusCode).toBe(405);
-    expect(res.headers?.['Access-Control-Allow-Origin']).toEqual(['*']);
+    expect(res.headers?.['Access-Control-Allow-Origin']).toEqual(['https://shelflife.ckellz.dev']);
   });
 
-  it('rejects missing tempC payload with 400', async () => {
+  it('fails closed with 503 when telemetry secret is not configured', async () => {
+    delete process.env.SHELFLIFE_TELEMETRY_SECRET;
     const res = await handleTelemetryWebtrigger({
       method: 'POST',
-      headers: {},
+      headers: { 'content-type': ['application/json'] },
+      queryParameters: {},
+      path: '/',
+      body: JSON.stringify({ batchCode: 'VX-904', tempC: 11.4 }),
+    });
+    expect(res.statusCode).toBe(503);
+  });
+
+  it('blocks simple-request text/plain CSRF attempts with 415', async () => {
+    const res = await handleTelemetryWebtrigger({
+      method: 'POST',
+      headers: {
+        'content-type': ['text/plain'],
+        'x-shelflife-secret': ['test-telemetry-secret'],
+      },
+      queryParameters: {},
+      path: '/',
+      body: JSON.stringify({ batchCode: 'VX-904', tempC: 11.4 }),
+    });
+    expect(res.statusCode).toBe(415);
+  });
+
+  it('rejects unauthenticated telemetry POST with 401', async () => {
+    const res = await handleTelemetryWebtrigger({
+      method: 'POST',
+      headers: {
+        'content-type': ['application/json'],
+        'x-shelflife-secret': ['wrong-secret'],
+      },
+      queryParameters: {},
+      path: '/',
+      body: JSON.stringify({ batchCode: 'VX-904', tempC: 11.4 }),
+    });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('accepts valid HMAC-SHA256 telemetry signature and returns 404 for unknown batch', async () => {
+    const body = JSON.stringify({ batchCode: 'NO-SUCH-BATCH', tempC: 11.4 });
+    const ts = Math.floor(Date.now() / 1000);
+    const sig = createHmac('sha256', 'test-telemetry-secret')
+      .update(`${ts}.${body}`, 'utf8')
+      .digest('hex');
+
+    const res = await handleTelemetryWebtrigger({
+      method: 'POST',
+      headers: {
+        'content-type': ['application/json'],
+        'x-shelflife-signature': [`t=${ts},v1=${sig}`],
+      },
+      queryParameters: {},
+      path: '/',
+      body,
+    });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('rejects missing tempC payload with 400 when authenticated', async () => {
+    const res = await handleTelemetryWebtrigger({
+      method: 'POST',
+      headers: {
+        'content-type': ['application/json'],
+        'x-shelflife-secret': ['test-telemetry-secret'],
+      },
       queryParameters: {},
       path: '/',
       body: JSON.stringify({ batchCode: 'VX-904' }),
@@ -51,14 +152,83 @@ describe('workflow-validator & webtrigger guards', () => {
     expect(res.statusCode).toBe(400);
   });
 
-  it('returns 404 when batchCode is unknown', async () => {
-    const res = await handleTelemetryWebtrigger({
+  it('fails closed on A2A bridge when SHELFLIFE_A2A_SECRET is unset or wrong', async () => {
+    delete process.env.SHELFLIFE_A2A_SECRET;
+    const unconfigured = await handleA2aBridgeWebtrigger({
       method: 'POST',
       headers: {},
       queryParameters: {},
       path: '/',
-      body: JSON.stringify({ batchCode: 'NO-SUCH-BATCH', tempC: 11.4 }),
+      body: '{}',
     });
-    expect(res.statusCode).toBe(404);
+    expect(unconfigured.statusCode).toBe(503);
+
+    process.env.SHELFLIFE_A2A_SECRET = 'test-a2a-secret';
+    const unauthorized = await handleA2aBridgeWebtrigger({
+      method: 'POST',
+      headers: { 'X-SHELFLIFE-SECRET': ['wrong'] },
+      queryParameters: {},
+      path: '/',
+      body: '{}',
+    });
+    expect(unauthorized.statusCode).toBe(401);
+  });
+
+  it('blocks release gate when latest disposition is QUARANTINE', async () => {
+    const quarantinedRecord = {
+      id: 'disp-q-1',
+      batchId: 'batch-1',
+      decision: 'QUARANTINE' as const,
+      mktC: 5.0,
+      remainingBudgetPct: 70,
+      qpAccountId: 'acct-qp-1',
+      qpDisplayName: 'Dr. Amaka Okafor',
+      rationale: 'Hold for potency assay',
+      sopCitation: 'SOP-COLD-104 Section 4.2',
+      sopPageId: 'sop-104',
+      sopPageVersion: 1,
+      prevHash: '0'.repeat(64),
+      recordHash: '',
+      timestampIso: '2026-12-06T10:00:00.000Z',
+    };
+    const { createDispositionHash } = await import('../core/ledger');
+    quarantinedRecord.recordHash = createDispositionHash(quarantinedRecord);
+
+    mockGetBatchBundle.mockResolvedValue({
+      batch: {
+        id: 'batch-1',
+        batchCode: 'VX-904',
+        productName: 'Insulin Glargine',
+        drugClass: 'insulin_2_8c',
+        doses: 1000,
+        valueUsd: 50000,
+        jiraIssueKey: 'COLD-1',
+        sopPageId: 'sop-104',
+        sopPageVersion: 1,
+        originHub: 'FRA',
+        destHub: 'LOS',
+        status: 'QUARANTINED',
+        createdAt: '2026-12-06T09:00:00.000Z',
+      },
+      legs: [
+        {
+          legNumber: 1,
+          hubName: 'FRA',
+          carrier: 'LH',
+          avgTempC: 5.0,
+          peakTempC: 5.5,
+          durationMins: 120,
+          startedAtIso: '2026-12-06T09:00:00.000Z',
+          endedAtIso: '2026-12-06T11:00:00.000Z',
+        },
+      ],
+      events: [],
+      dispositions: [quarantinedRecord],
+    });
+    mockListDispositions.mockResolvedValue([quarantinedRecord]);
+
+    const gate = await evaluateReleaseGate('VX-904');
+    expect(gate.allowed).toBe(false);
+    expect(gate.failedChecks.some((c) => c.includes('QUARANTINE'))).toBe(true);
   });
 });

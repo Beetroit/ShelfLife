@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { WebTriggerRequest, WebTriggerResponse } from '@forge/api';
 import { rankRescueOptions } from '../core/rescue-optimizer';
 import { calculateBatchThermalState, getDrugProfile } from '../core/thermodynamics';
@@ -10,11 +10,26 @@ import {
 import { evaluateReleaseGate } from '../services/release-gate';
 import { getConnectedStakeholders } from '../services/teamwork-graph';
 
+const MAX_BRIDGE_BODY_BYTES = 32_768;
+
+function getHeaderCaseInsensitive(
+  headers: Record<string, string[]> | undefined,
+  name: string,
+): string | undefined {
+  if (!headers) return undefined;
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === target && v.length > 0) {
+      return v[0];
+    }
+  }
+  return undefined;
+}
+
 function safeSecretMatches(provided: string | undefined, expected: string): boolean {
   if (!provided) return false;
-  const a = Buffer.from(provided, 'utf8');
-  const b = Buffer.from(expected, 'utf8');
-  if (a.length !== b.length) return false;
+  const a = createHash('sha256').update(provided, 'utf8').digest();
+  const b = createHash('sha256').update(expected, 'utf8').digest();
   return timingSafeEqual(a, b);
 }
 
@@ -37,22 +52,35 @@ export async function handleA2aBridgeWebtrigger(
     };
   }
 
-  const configuredSecret = process.env.SHELFLIFE_A2A_SECRET;
-  if (configuredSecret) {
-    const headerVal =
-      request.headers['x-shelflife-secret']?.[0] ??
-      request.headers['X-Shelflife-Secret']?.[0];
-    if (!safeSecretMatches(headerVal, configuredSecret)) {
-      return {
-        statusCode: 401,
-        headers: { 'Content-Type': ['application/json'] },
-        body: JSON.stringify({ ok: false, error: 'Unauthorized bridge caller.' }),
-      };
-    }
+  const configuredSecret = process.env.SHELFLIFE_A2A_SECRET?.trim();
+  if (!configuredSecret) {
+    return {
+      statusCode: 503,
+      headers: { 'Content-Type': ['application/json'] },
+      body: JSON.stringify({ ok: false, error: 'Bridge secret is not configured.' }),
+    };
+  }
+
+  const headerVal = getHeaderCaseInsensitive(request.headers, 'x-shelflife-secret')?.trim();
+  if (!safeSecretMatches(headerVal, configuredSecret)) {
+    return {
+      statusCode: 401,
+      headers: { 'Content-Type': ['application/json'] },
+      body: JSON.stringify({ ok: false, error: 'Unauthorized bridge caller.' }),
+    };
+  }
+
+  const rawBody = request.body ?? '';
+  if (Buffer.byteLength(rawBody, 'utf8') > MAX_BRIDGE_BODY_BYTES) {
+    return {
+      statusCode: 413,
+      headers: { 'Content-Type': ['application/json'] },
+      body: JSON.stringify({ ok: false, error: 'Payload too large.' }),
+    };
   }
 
   try {
-    const payload = JSON.parse(request.body || '{}') as {
+    const payload = JSON.parse(rawBody || '{}') as {
       target?: string;
       messageText?: string;
     };
@@ -135,12 +163,13 @@ export async function handleA2aBridgeWebtrigger(
       }),
     };
   } catch (err: unknown) {
+    console.error('A2A bridge error:', err);
     return {
       statusCode: 400,
       headers: { 'Content-Type': ['application/json'] },
       body: JSON.stringify({
         ok: false,
-        error: err instanceof Error ? err.message : 'Bridge error',
+        error: 'Invalid bridge request.',
       }),
     };
   }

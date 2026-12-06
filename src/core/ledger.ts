@@ -11,17 +11,21 @@ export const GENESIS_HASH = '0'.repeat(64);
  * Generates a deterministic SHA-256 hash over a disposition payload chained to prevHash.
  */
 export function createDispositionHash(payload: DispositionHashPayload): string {
-  const canonical = [
+  const canonical = JSON.stringify([
+    'v2',
     payload.prevHash,
     payload.batchId,
     payload.mktC.toFixed(4),
     payload.remainingBudgetPct.toFixed(4),
     payload.decision,
     payload.qpAccountId,
+    payload.qpDisplayName,
+    payload.rationale,
+    payload.sopCitation,
     payload.sopPageId,
-    String(payload.sopPageVersion),
+    payload.sopPageVersion,
     payload.timestampIso,
-  ].join('|');
+  ]);
 
   return createHash('sha256').update(canonical, 'utf8').digest('hex');
 }
@@ -55,6 +59,9 @@ export function verifyLedgerChain(
       remainingBudgetPct: rec.remainingBudgetPct,
       decision: rec.decision,
       qpAccountId: rec.qpAccountId,
+      qpDisplayName: rec.qpDisplayName,
+      rationale: rec.rationale,
+      sopCitation: rec.sopCitation,
       sopPageId: rec.sopPageId,
       sopPageVersion: rec.sopPageVersion,
       timestampIso: rec.timestampIso,

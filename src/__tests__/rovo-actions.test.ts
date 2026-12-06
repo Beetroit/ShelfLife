@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   handleCheckReleaseGate,
   handleGetBatchThermalState,
@@ -79,6 +79,28 @@ vi.mock('../db/repository', () => ({
   setSetting: vi.fn(async () => undefined),
 }));
 
+const mockAssertIssueAccess = vi.fn(async (..._args: unknown[]) => undefined);
+const mockAssertQpAuthorized = vi.fn(async (..._args: unknown[]) => ({
+  accountId: 'acct-qp-1',
+  displayName: 'Dr. Amaka Okafor',
+}));
+
+vi.mock('../services/authz', () => {
+  class AuthorizationError extends Error {
+    public readonly statusCode: number;
+    constructor(message: string, statusCode = 403) {
+      super(message);
+      this.name = 'AuthorizationError';
+      this.statusCode = statusCode;
+    }
+  }
+  return {
+    AuthorizationError,
+    assertIssueAccess: (...args: unknown[]) => mockAssertIssueAccess(...args),
+    assertQpAuthorized: (...args: unknown[]) => mockAssertQpAuthorized(...args),
+  };
+});
+
 vi.mock('../services/jira-confluence', () => ({
   addJiraComment: vi.fn(async () => undefined),
   getJiraIssueSummary: vi.fn(async () => null),
@@ -103,6 +125,13 @@ vi.mock('../services/teamwork-graph', async () => {
 });
 
 describe('rovo-actions & MCP tools', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAssertQpAuthorized.mockResolvedValue({
+      accountId: 'acct-qp-1',
+      displayName: 'Dr. Amaka Okafor',
+    });
+  });
   it('resolves batch via Jira issue context when batchCode is omitted', async () => {
     const res = await handleGetBatchThermalState({
       context: { jira: { issueKey: 'COLD-1' } },
@@ -147,14 +176,49 @@ describe('rovo-actions & MCP tools', () => {
     expect(res.ok).toBe(false);
   });
 
-  it('records valid SHA-256 QP disposition', async () => {
+  it('records valid SHA-256 QP disposition using verified caller identity', async () => {
+    const res = await handleRecordQpDisposition(
+      {
+        batchCode: 'VX-904',
+        decision: 'REROUTE',
+        rationale: 'Transfer to Lagos PharmaVault B within 45m margin',
+        context: { accountId: 'spoofed-attacker-id' },
+      },
+      { accountId: 'acct-qp-1' },
+    );
+    expect(res.ok).toBe(true);
+    expect(res.batchCode).toBe('VX-904');
+    const record = res.record as { qpAccountId: string };
+    expect(record.qpAccountId).toBe('acct-qp-1');
+  });
+
+  it('rejects QP disposition when caller lacks QP authorization', async () => {
+    const { AuthorizationError } = await import('../services/authz');
+    mockAssertQpAuthorized.mockRejectedValueOnce(
+      new AuthorizationError('Forbidden: Qualified Person (QP) authorization required.', 403),
+    );
     const res = await handleRecordQpDisposition({
       batchCode: 'VX-904',
       decision: 'REROUTE',
-      rationale: 'Transfer to Lagos PharmaVault B within 45m margin',
-      context: { accountId: 'acct-qp-1' },
+      rationale: 'Unauthorized attempt',
     });
-    expect(res.ok).toBe(true);
-    expect(res.batchCode).toBe('VX-904');
+    expect(res.ok).toBe(false);
+    expect(String(res.error)).toContain('Forbidden');
+  });
+
+  it('rejects out-of-range tempC and delayHours in simulateDelayImpact', async () => {
+    const badTemp = await handleSimulateDelayImpact({
+      batchCode: 'VX-904',
+      delayHours: 2,
+      tempC: -300,
+    });
+    expect(badTemp.ok).toBe(false);
+
+    const badDelay = await handleSimulateDelayImpact({
+      batchCode: 'VX-904',
+      delayHours: 1000,
+      tempC: 10,
+    });
+    expect(badDelay.ok).toBe(false);
   });
 });

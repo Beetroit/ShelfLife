@@ -100,4 +100,8 @@ export const SCHEMA_MIGRATIONS: readonly MigrationDefinition[] = [
       updated_at VARCHAR(40) NOT NULL
     )`,
   },
+  {
+    name: 'v007_add_dispositions_prev_hash_unique',
+    statement: `ALTER TABLE dispositions ADD UNIQUE INDEX uq_disp_prev_hash (prev_hash)`,
+  },
 ];

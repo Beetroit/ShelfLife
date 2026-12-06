@@ -106,9 +106,7 @@ export function CommandTowerApp() {
   const selectedItem =
     data?.batches.find((b) => b.batch.batchCode === selectedCode) ?? data?.batches[0] ?? null;
 
-  const simulatorUrl = data?.webtriggerUrl
-    ? `https://shelflife.ckellz.dev/?webhook=${encodeURIComponent(data.webtriggerUrl)}`
-    : 'https://shelflife.ckellz.dev';
+  const simulatorUrl = 'https://shelflife.ckellz.dev';
 
   return (
     <main className="sl-stack" style={{ maxWidth: 1120, margin: '0 auto' }}>
@@ -296,7 +294,10 @@ export function CommandTowerApp() {
             <div className="sl-stack" style={{ gap: 4, flex: '1 1 320px', minInlineSize: 0 }}>
               <strong>External IoT Reefer Simulator &amp; Webhook</strong>
               <span className="sl-mono" style={{ overflowWrap: 'anywhere', color: 'var(--sl-text-subtle)' }}>
-                {data.webtriggerUrl ?? 'Run forge install & reload to display live webtrigger URL'}
+                {data.webtriggerUrl ??
+                  (data.isAdmin
+                    ? 'Run forge install & reload to display live webtrigger URL'
+                    : 'Admin-only: live webtrigger URL hidden for non-admin users')}
               </span>
             </div>
             <div className="sl-row">

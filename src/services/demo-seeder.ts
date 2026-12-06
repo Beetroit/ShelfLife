@@ -241,6 +241,7 @@ function buildDemoBatchSpecs(sopPageId: string, sopVersion: number): SeedBatchSp
 
 export async function seedDemoCrisisWorld(
   onSeedCompleted?: OnSeedCompletedHook,
+  seededByAccountId?: string,
 ): Promise<SeedDemoResult> {
   const [siteBaseUrl, projectKey, sopDetails] = await Promise.all([
     getSiteBaseUrl(),
@@ -263,6 +264,12 @@ export async function seedDemoCrisisWorld(
   await setSetting('sop_page_version', String(sopPageVersion));
   if (sopDetails?.ownerAccountId) {
     await setSetting('sop_owner_account_id', sopDetails.ownerAccountId);
+  }
+  if (seededByAccountId) {
+    const existingQpIds = await getSetting('qp_account_ids');
+    if (!existingQpIds?.trim()) {
+      await setSetting('qp_account_ids', seededByAccountId);
+    }
   }
 
   await clearTelemetryAndLogsForReset();
