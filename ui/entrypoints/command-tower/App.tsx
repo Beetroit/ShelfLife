@@ -26,16 +26,23 @@ export function CommandTowerApp() {
       const res = await invokeBridge<DashboardPayload>('getDashboardState');
       setData(res);
       setErrorMsg(null);
-      if (res.batches.length > 0 && !res.batches.some((b) => b.batch.batchCode === selectedCode)) {
-        setSelectedCode(res.batches[0].batch.batchCode);
+      if (res.batches.length > 0) {
+        setSelectedCode((prev) =>
+          res.batches.some((b) => b.batch.batchCode === prev)
+            ? prev
+            : res.batches[0].batch.batchCode,
+        );
       }
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to load Command Tower.');
     }
-  }, [selectedCode]);
+  }, []);
 
   useEffect(() => {
     void enableAtlassianTheme();
+  }, []);
+
+  useEffect(() => {
     void loadDashboard();
   }, [loadDashboard]);
 
@@ -77,15 +84,29 @@ export function CommandTowerApp() {
   const handleVerifyChain = async () => {
     setBusyAction('verify');
     try {
-      const res = await invokeBridge<{ verification: { valid: boolean; checkedCount: number; reason: string | null } }>(
-        'verifyAuditChain',
-      );
+      const res = await invokeBridge<{
+        verification: DashboardPayload['ledgerVerification'];
+        dispositions?: DashboardPayload['dispositions'];
+      }>('verifyAuditChain');
       setStatusNote(
         res.verification.valid
           ? `SHA-256 Audit Ledger VERIFIED (${res.verification.checkedCount} disposition records intact).`
           : `Audit Chain Broken: ${res.verification.reason ?? 'Hash mismatch'}`,
       );
-      await loadDashboard();
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              ledgerVerification: res.verification,
+              dispositions: res.dispositions ?? prev.dispositions,
+              kpis: {
+                ...prev.kpis,
+                ledgerValid: res.verification.valid,
+                ledgerCount: res.verification.checkedCount,
+              },
+            }
+          : prev,
+      );
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Audit verification failed.');
     } finally {

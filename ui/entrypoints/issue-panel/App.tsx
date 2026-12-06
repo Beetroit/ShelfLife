@@ -53,11 +53,15 @@ export function IssuePanelApp() {
     setBusy(decision);
     setErrorMsg(null);
     try {
-      await invokeBridge('signDisposition', {
+      const res = await invokeBridge<{ ok?: boolean; error?: string }>('signDisposition', {
         batchCode: data.batch.batchCode,
         decision,
         rationale,
       });
+      if (res?.ok === false) {
+        setErrorMsg(res.error ?? 'Disposition sign-off failed.');
+        return;
+      }
       setStatusMsg(`Recorded SHA-256 signed ${decision} disposition for ${data.batch.batchCode}.`);
       setGateFeedback(null);
       await loadPanel();

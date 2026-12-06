@@ -349,15 +349,6 @@ app.post('/a2a/json-rpc', async (c) => {
   const contextId = `ctx-${randomUUID()}`;
   const messageText = extractMessageText(rpc.params);
 
-  let forensics: BridgeResponse | null = null;
-  try {
-    forensics = await fetchDeterministicForensics(messageText, tenantBridgeUrl);
-  } catch (err: unknown) {
-    console.warn('Forge bridge fetch failed:', err);
-  }
-
-  const reportMarkdown = formatForensicsMarkdown(messageText, forensics);
-
   if (method === 'message/stream') {
     return streamSSE(c, async (stream) => {
       await stream.writeSSE({
@@ -387,6 +378,14 @@ app.post('/a2a/json-rpc', async (c) => {
           },
         }),
       });
+
+      let forensics: BridgeResponse | null = null;
+      try {
+        forensics = await fetchDeterministicForensics(messageText, tenantBridgeUrl);
+      } catch (err: unknown) {
+        console.warn('Forge bridge fetch failed:', err);
+      }
+      const reportMarkdown = formatForensicsMarkdown(messageText, forensics);
 
       await stream.writeSSE({
         data: JSON.stringify({
@@ -431,6 +430,14 @@ app.post('/a2a/json-rpc', async (c) => {
       });
     });
   }
+
+  let forensics: BridgeResponse | null = null;
+  try {
+    forensics = await fetchDeterministicForensics(messageText, tenantBridgeUrl);
+  } catch (err: unknown) {
+    console.warn('Forge bridge fetch failed:', err);
+  }
+  const reportMarkdown = formatForensicsMarkdown(messageText, forensics);
 
   return c.json({
     jsonrpc: '2.0',

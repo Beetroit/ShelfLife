@@ -3,10 +3,26 @@ services:
     build: .
     container_name: shelflife-a2a-commander
     restart: always
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.5
     ports:
       - "127.0.0.1:8787:8787"
     environment:
       PORT: "8787"
       FORGE_APP_ID: "ari:cloud:ecosystem::app/ca60d385-64f2-4265-98cd-c742e2fa0d7c"
-      FORGE_BRIDGE_URL: "${FORGE_BRIDGE_URL}"
+      FORGE_BRIDGE_MAP_JSON: "${FORGE_BRIDGE_MAP_JSON:-}"
+      FORGE_BRIDGE_URL: "${FORGE_BRIDGE_URL:-}"
+      FORGE_ALLOW_SINGLE_TENANT_FALLBACK: "${FORGE_ALLOW_SINGLE_TENANT_FALLBACK:-false}"
       SHELFLIFE_A2A_SECRET: "${SHELFLIFE_A2A_SECRET}"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

@@ -24,7 +24,19 @@ export async function openJiraIssue(issueKey: string): Promise<void> {
   }
 }
 
+function isSafeHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 export async function openExternalUrl(url: string): Promise<void> {
+  if (!isSafeHttpUrl(url)) {
+    throw new Error('Blocked unsafe external URL scheme.');
+  }
   try {
     await router.open(url);
   } catch {
