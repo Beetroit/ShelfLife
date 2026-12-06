@@ -28,6 +28,7 @@ function isAllowedForgeBridgeUrl(rawUrl: string): boolean {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:') return false;
     return (
+      parsed.hostname.endsWith('.atlassian.app') ||
       parsed.hostname.endsWith('.atlassian-dev.net') ||
       parsed.hostname.endsWith('.atlassian.net')
     );

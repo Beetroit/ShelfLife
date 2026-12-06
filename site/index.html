@@ -859,7 +859,9 @@
         const u = new URL(raw);
         return (
           u.protocol === 'https:' &&
-          (u.hostname.endsWith('.atlassian-dev.net') || u.hostname.endsWith('.atlassian.net'))
+          (u.hostname.endsWith('.atlassian.app') ||
+            u.hostname.endsWith('.atlassian-dev.net') ||
+            u.hostname.endsWith('.atlassian.net'))
         );
       } catch {
         return false;
@@ -935,7 +937,7 @@
 
       if (!url || !isAllowedWebhookUrl(url)) {
         statusEl.className = 'inspector-status is-error';
-        statusEl.textContent = 'Enter a valid https://*.atlassian-dev.net or *.atlassian.net Forge Webtrigger URL.';
+        statusEl.textContent = 'Paste a valid https://*.atlassian.app (or .atlassian-dev.net / .atlassian.net) Forge Webtrigger URL.';
         return;
       }
 
