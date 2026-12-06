@@ -5,9 +5,10 @@ import { calculateBatchThermalState, getDrugProfile } from '../core/thermodynami
 import {
   getBatchBundleByCodeOrIssue,
   listAllBatchBundles,
+  listAllDispositionsChronological,
   listColdDepots,
 } from '../db/repository';
-import { evaluateReleaseGate } from '../services/release-gate';
+import { evaluateReleaseGateFromData } from '../services/release-gate';
 import { getConnectedStakeholders } from '../services/teamwork-graph';
 
 const MAX_BRIDGE_BODY_BYTES = 32_768;
@@ -101,8 +102,8 @@ export async function handleA2aBridgeWebtrigger(
           bundle.legs,
           bundle.events,
         );
-        const [releaseGate, stakeholders] = await Promise.all([
-          evaluateReleaseGate(bundle.batch.batchCode),
+        const [allDispositions, stakeholders] = await Promise.all([
+          listAllDispositionsChronological(),
           getConnectedStakeholders({
             sopPageId: bundle.batch.sopPageId,
             jiraIssueKey: bundle.batch.jiraIssueKey,
@@ -110,6 +111,11 @@ export async function handleA2aBridgeWebtrigger(
             useAsUser: false,
           }),
         ]);
+        const releaseGate = evaluateReleaseGateFromData(
+          bundle,
+          bundle.batch.batchCode,
+          allDispositions,
+        );
         const rescueOptions = rankRescueOptions({
           batchCode: bundle.batch.batchCode,
           doses: bundle.batch.doses,

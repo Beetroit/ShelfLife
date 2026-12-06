@@ -155,23 +155,25 @@ export async function recordSignedDisposition(
   await updateBatchStatusAndIssue(bundle.batch.id, nextStatus);
 
   const summaryText = `Batch ${bundle.batch.batchCode} disposition ${input.decision} signed by ${qpDisplayName} (SHA-256 ${recordHash.slice(0, 12)}...). MKT ${thermalState.cumulativeMktC}°C, Budget ${thermalState.remainingBudgetPct}%.`;
-  const twgSynced = await syncBundleToTwg(
-    { ...bundle.batch, status: nextStatus },
-    summaryText,
-    nextStatus,
-  );
 
-  if (bundle.batch.jiraIssueKey) {
-    await addJiraComment(bundle.batch.jiraIssueKey, [
-      `🔐 QP CRYPTOGRAPHIC DISPOSITION RECORDED: ${input.decision} (${bundle.batch.batchCode})`,
-      `Signed By: ${qpDisplayName} (${input.qpAccountId}) | Timestamp: ${timestampIso}`,
-      `Thermal Snapshot: MKT ${thermalState.cumulativeMktC}°C | Budget Left: ${thermalState.remainingBudgetPct}% | Citation: ${sopCitation} v${sopPageVersion}`,
-      `Rationale: ${record.rationale}`,
-      `SHA-256 Ledger Hash: ${recordHash} (prev: ${prevHash.slice(0, 12)}...)`,
-    ]);
-  }
-
-  await syncConfluenceSopProperty(bundle.batch.sopPageId);
+  const [twgRes] = await Promise.allSettled([
+    syncBundleToTwg(
+      { ...bundle.batch, status: nextStatus },
+      summaryText,
+      nextStatus,
+    ),
+    bundle.batch.jiraIssueKey
+      ? addJiraComment(bundle.batch.jiraIssueKey, [
+          `🔐 QP CRYPTOGRAPHIC DISPOSITION RECORDED: ${input.decision} (${bundle.batch.batchCode})`,
+          `Signed By: ${qpDisplayName} (${input.qpAccountId}) | Timestamp: ${timestampIso}`,
+          `Thermal Snapshot: MKT ${thermalState.cumulativeMktC}°C | Budget Left: ${thermalState.remainingBudgetPct}% | Citation: ${sopCitation} v${sopPageVersion}`,
+          `Rationale: ${record.rationale}`,
+          `SHA-256 Ledger Hash: ${recordHash} (prev: ${prevHash.slice(0, 12)}...)`,
+        ])
+      : Promise.resolve(),
+    syncConfluenceSopProperty(bundle.batch.sopPageId),
+  ]);
+  const twgSynced = twgRes.status === 'fulfilled' ? twgRes.value : 0;
 
   return {
     ok: true,

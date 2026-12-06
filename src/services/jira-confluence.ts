@@ -92,7 +92,7 @@ export async function detectJiraProjectKey(): Promise<string | null> {
   return null;
 }
 
-async function resolveDefaultIssueTypeName(projectKey: string): Promise<string> {
+export async function resolveDefaultIssueTypeName(projectKey: string): Promise<string> {
   try {
     const res = await api
       .asApp()
@@ -118,8 +118,10 @@ export async function createColdChainJiraIssue(params: {
   summary: string;
   descriptionParagraphs: string[];
   labels: string[];
+  issueTypeName?: string;
 }): Promise<string | null> {
-  const issueTypeName = await resolveDefaultIssueTypeName(params.projectKey);
+  const issueTypeName =
+    params.issueTypeName ?? (await resolveDefaultIssueTypeName(params.projectKey));
   const body = {
     fields: {
       project: { key: params.projectKey },
@@ -144,7 +146,7 @@ export async function createColdChainJiraIssue(params: {
   });
 
   if (!res.ok) {
-    const errText = await res.text();
+    const errText = (await res.text()).slice(0, 300);
     console.warn('Failed to create Jira issue:', res.status, errText);
     return null;
   }
@@ -182,7 +184,7 @@ export async function addJiraComment(
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    console.warn('Failed to post Jira comment on', issueKey, res.status, await res.text());
+    console.warn('Failed to post Jira comment on', issueKey, res.status, (await res.text()).slice(0, 300));
   }
 }
 
@@ -279,7 +281,7 @@ export async function ensureConfluenceSopPage(): Promise<ConfluenceSopDetails | 
 
     const existingRes = await api
       .asApp()
-      .requestConfluence(route`/wiki/api/v2/pages?space-id=${space.id}&title=${SOP_TITLE}&body-format=storage`);
+      .requestConfluence(route`/wiki/api/v2/pages?space-id=${space.id}&title=${SOP_TITLE}`);
     if (existingRes.ok) {
       const existingData = (await existingRes.json()) as ConfluencePagesSearchResponse;
       const page = existingData.results?.[0];
@@ -311,7 +313,7 @@ export async function ensureConfluenceSopPage(): Promise<ConfluenceSopDetails | 
     });
 
     if (!createRes.ok) {
-      console.warn('Failed creating Confluence SOP page:', createRes.status, await createRes.text());
+      console.warn('Failed creating Confluence SOP page:', createRes.status, (await createRes.text()).slice(0, 300));
       return null;
     }
 

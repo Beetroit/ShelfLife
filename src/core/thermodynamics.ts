@@ -292,7 +292,12 @@ export function calculateBatchThermalState(
     cumulativeBurn = Math.min(100, cumulativeBurn + eventBurn);
     const eventMkt = calculateArrheniusMktC(eventSegments, profile.activationEnergyKjMol);
     const eventDuration = sortedEvents.reduce((sum, ev) => sum + (ev.durationMins > 0 ? ev.durationMins : 15), 0);
-    const peakEventTemp = Math.max(...sortedEvents.map((ev) => ev.tempC));
+    let peakEventTemp = sortedEvents[0].tempC;
+    for (let i = 1; i < sortedEvents.length; i += 1) {
+      if (sortedEvents[i].tempC > peakEventTemp) {
+        peakEventTemp = sortedEvents[i].tempC;
+      }
+    }
     const avgEventTemp =
       sortedEvents.reduce((sum, ev) => sum + ev.tempC, 0) / sortedEvents.length;
     const latestEvent = sortedEvents[sortedEvents.length - 1];
@@ -377,11 +382,13 @@ export function simulateDelayImpact(
   events: readonly TelemetryReadingInput[],
   delayHours: number,
   tempC?: number,
+  precomputedCurrent?: BatchThermalState,
 ): BatchThermalState {
   if (!Number.isFinite(delayHours) || delayHours < 0) {
     throw new Error('delayHours must be a non-negative finite number.');
   }
-  const current = calculateBatchThermalState(batchCode, profile, legs, events);
+  const current =
+    precomputedCurrent ?? calculateBatchThermalState(batchCode, profile, legs, events);
   if (delayHours === 0) {
     return current;
   }

@@ -129,6 +129,7 @@ export async function handleSimulateDelayImpact(
         events,
         delayHours,
         payload.tempC,
+        before,
       );
       return {
         batchCode: batch.batchCode,
@@ -173,6 +174,7 @@ export async function handleSimulateDelayImpact(
     bundle.events,
     delayHours,
     payload.tempC,
+    before,
   );
 
   return {

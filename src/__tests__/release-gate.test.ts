@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleA2aBridgeWebtrigger } from '../handlers/a2a-bridge';
 import { isReleaseTransitionStatus } from '../handlers/workflow-validator';
-import { handleTelemetryWebtrigger } from '../handlers/webtrigger';
+import { handleTelemetryWebtrigger, ingestTelemetryEvent } from '../handlers/webtrigger';
 import { evaluateReleaseGate } from '../services/release-gate';
 import type { WebTriggerRequest } from '@forge/api';
 import type { LedgerDispositionRecord } from '../core/types';
@@ -10,12 +10,14 @@ import type { BatchBundle } from '../db/repository';
 
 const mockGetBatchBundle = vi.fn(async (): Promise<BatchBundle | null> => null);
 const mockListDispositions = vi.fn(async (): Promise<LedgerDispositionRecord[]> => []);
+const mockInsertTelemetry = vi.fn(async () => ({ inserted: true }));
+const mockUpdateBatchStatus = vi.fn(async () => undefined);
 
 vi.mock('../db/repository', () => ({
   getBatchBundleByCodeOrIssue: () => mockGetBatchBundle(),
   listAllDispositionsChronological: () => mockListDispositions(),
-  insertTelemetryEventIdempotent: vi.fn(async () => ({ inserted: true })),
-  updateBatchStatusAndIssue: vi.fn(async () => undefined),
+  insertTelemetryEventIdempotent: () => mockInsertTelemetry(),
+  updateBatchStatusAndIssue: () => mockUpdateBatchStatus(),
   getSetting: vi.fn(async () => null),
   getSettings: vi.fn(async () => ({})),
   setSetting: vi.fn(async () => undefined),
@@ -232,5 +234,50 @@ describe('workflow-validator, release-gate & webtrigger guards', () => {
     const gate = await evaluateReleaseGate('VX-904');
     expect(gate.allowed).toBe(false);
     expect(gate.failedChecks.some((c) => c.includes('QUARANTINE'))).toBe(true);
+  });
+
+  it('short-circuits downstream writes when telemetry event is deduplicated', async () => {
+    mockUpdateBatchStatus.mockClear();
+    mockInsertTelemetry.mockResolvedValueOnce({ inserted: false });
+    mockGetBatchBundle.mockResolvedValue({
+      batch: {
+        id: 'batch-1',
+        batchCode: 'VX-904',
+        productName: 'Insulin Glargine',
+        drugClass: 'insulin_2_8c',
+        doses: 1000,
+        valueUsd: 50000,
+        jiraIssueKey: 'COLD-1',
+        sopPageId: 'sop-104',
+        sopPageVersion: 1,
+        originHub: 'FRA',
+        destHub: 'LOS',
+        status: 'ACTIVE_TRANSIT',
+        createdAt: '2026-12-06T09:00:00.000Z',
+      },
+      legs: [
+        {
+          legNumber: 1,
+          hubName: 'FRA',
+          carrier: 'LH',
+          avgTempC: 5.0,
+          peakTempC: 5.5,
+          durationMins: 120,
+          startedAtIso: '2026-12-06T09:00:00.000Z',
+          endedAtIso: '2026-12-06T11:00:00.000Z',
+        },
+      ],
+      events: [],
+      dispositions: [],
+    });
+
+    const res = await ingestTelemetryEvent({
+      batchCode: 'VX-904',
+      tempC: 11.4,
+      eventId: 'dup-ev-1',
+    });
+    expect(res.deduplicated).toBe(true);
+    expect(res.twgSynced).toBe(0);
+    expect(mockUpdateBatchStatus).not.toHaveBeenCalled();
   });
 });

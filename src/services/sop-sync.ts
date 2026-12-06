@@ -1,7 +1,7 @@
 import api, { route } from '@forge/api';
 import { calculateBatchThermalState, getDrugProfile } from '../core/thermodynamics';
 import type { BatchThermalState } from '../core/types';
-import { type BatchRecord, listAllBatchBundles, listBatchesBySopPageId } from '../db/repository';
+import { type BatchRecord, listAllBatchBundles } from '../db/repository';
 
 const SOP_SUMMARY_PROP_KEY = 'shelflife-governed-summary';
 
@@ -33,18 +33,19 @@ interface ConfluencePropertiesListResponse {
 
 export async function buildSopGovernanceSnapshot(pageId?: string): Promise<SopGovernanceSnapshot> {
   const cleanPageId = pageId?.trim() || undefined;
-  const [allBundles, governedRecords] = await Promise.all([
-    listAllBatchBundles(),
-    cleanPageId ? listBatchesBySopPageId(cleanPageId) : Promise.resolve([]),
-  ]);
+  const allBundles = await listAllBatchBundles();
 
-  const governedIds = new Set(governedRecords.map((r) => r.id));
-  const relevantBundles =
-    governedIds.size > 0 ? allBundles.filter((b) => governedIds.has(b.batch.id)) : allBundles;
+  const matchingBundles = cleanPageId
+    ? allBundles.filter((b) => b.batch.sopPageId === cleanPageId)
+    : [];
+  const isDirectSopPage = matchingBundles.length > 0;
+  const relevantBundles = isDirectSopPage ? matchingBundles : allBundles;
 
   const batches = relevantBundles.map(({ batch, legs, events }) => {
     const profile = getDrugProfile(batch.drugClass);
-    const thermalState = calculateBatchThermalState(batch.batchCode, profile, legs, events);
+    const fullState = calculateBatchThermalState(batch.batchCode, profile, legs, events);
+    // Trim legBreakdowns from Confluence property snapshot to stay safely under Confluence's 32 KB limit
+    const thermalState: BatchThermalState = { ...fullState, legBreakdowns: [] };
     return { batch, thermalState };
   });
 
@@ -53,7 +54,7 @@ export async function buildSopGovernanceSnapshot(pageId?: string): Promise<SopGo
 
   return {
     pageId: cleanPageId ?? null,
-    isDirectSopPage: governedIds.size > 0,
+    isDirectSopPage,
     totalBatches: batches.length,
     totalDoses,
     totalValueUsd,

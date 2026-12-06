@@ -200,6 +200,17 @@ export async function ingestTelemetryEvent(
     updatedEvents,
   );
 
+  if (!inserted) {
+    return {
+      ok: true,
+      deduplicated: true,
+      batchCode: bundle.batch.batchCode,
+      jiraIssueKey: bundle.batch.jiraIssueKey,
+      twgSynced: 0,
+      thermalState,
+    };
+  }
+
   const nextStatus = thermalState.cumulativeBreached
     ? 'BREACHED'
     : thermalState.riskLevel === 'CRITICAL'
@@ -209,32 +220,37 @@ export async function ingestTelemetryEvent(
   await updateBatchStatusAndIssue(bundle.batch.id, nextStatus);
 
   const summaryText = `Batch ${bundle.batch.batchCode} (${bundle.batch.productName}) telemetry ${payload.tempC}°C at ${location}. Cumulative MKT ${thermalState.cumulativeMktC}°C (max ${thermalState.sopMaxMktC}°C). Remaining thermal budget: ${thermalState.remainingBudgetPct}%. Risk: ${thermalState.riskLevel}.`;
-  const twgSynced = await syncBundleToTwg(
-    { ...bundle.batch, status: nextStatus },
-    summaryText,
-    thermalState.riskLevel,
-  );
 
-  if (inserted && bundle.batch.jiraIssueKey) {
-    const countdownLabel =
-      thermalState.spoilageCountdownMins === null
-        ? 'Stable (within safe band)'
-        : `${thermalState.spoilageCountdownMins} mins until total thermal exhaustion`;
+  const commentTask = bundle.batch.jiraIssueKey
+    ? (() => {
+        const countdownLabel =
+          thermalState.spoilageCountdownMins === null
+            ? 'Stable (within safe band)'
+            : `${thermalState.spoilageCountdownMins} mins until total thermal exhaustion`;
+        const lines = [
+          `🌡️ SHELFLIFE TELEMETRY ALERT — Batch ${bundle.batch.batchCode} (${thermalState.riskLevel})`,
+          `Sensor ${sensorId} at ${location}: ${payload.tempC}°C (ambient ${ambientC}°C) for ${durationMins} mins.`,
+          `Cumulative USP <1079> MKT: ${thermalState.cumulativeMktC}°C (SOP ceiling ${thermalState.sopMaxMktC}°C) | Remaining Thermal Budget: ${thermalState.remainingBudgetPct}% | Spoilage Countdown: ${countdownLabel}.`,
+        ];
+        if (thermalState.singleExcursionLooksSafe) {
+          lines.push(
+            `⚠️ ISOLATED AI TRAP DETECTED: Today's spike alone looks below 50% allowance, but prior legs already consumed most of the batch stability budget!`,
+          );
+        }
+        return addJiraComment(bundle.batch.jiraIssueKey, lines);
+      })()
+    : Promise.resolve();
 
-    const lines = [
-      `🌡️ SHELFLIFE TELEMETRY ALERT — Batch ${bundle.batch.batchCode} (${thermalState.riskLevel})`,
-      `Sensor ${sensorId} at ${location}: ${payload.tempC}°C (ambient ${ambientC}°C) for ${durationMins} mins.`,
-      `Cumulative USP <1079> MKT: ${thermalState.cumulativeMktC}°C (SOP ceiling ${thermalState.sopMaxMktC}°C) | Remaining Thermal Budget: ${thermalState.remainingBudgetPct}% | Spoilage Countdown: ${countdownLabel}.`,
-    ];
-    if (thermalState.singleExcursionLooksSafe) {
-      lines.push(
-        `⚠️ ISOLATED AI TRAP DETECTED: Today's spike alone looks below 50% allowance, but prior legs already consumed most of the batch stability budget!`,
-      );
-    }
-    await addJiraComment(bundle.batch.jiraIssueKey, lines);
-  }
-
-  await syncConfluenceSopProperty(bundle.batch.sopPageId);
+  const [twgRes] = await Promise.allSettled([
+    syncBundleToTwg(
+      { ...bundle.batch, status: nextStatus },
+      summaryText,
+      thermalState.riskLevel,
+    ),
+    commentTask,
+    syncConfluenceSopProperty(bundle.batch.sopPageId),
+  ]);
+  const twgSynced = twgRes.status === 'fulfilled' ? twgRes.value : 0;
 
   return {
     ok: true,

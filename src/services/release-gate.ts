@@ -2,6 +2,7 @@ import { calculateBatchThermalState, getDrugProfile } from '../core/thermodynami
 import { verifyLedgerChain } from '../core/ledger';
 import type { BatchThermalState, LedgerDispositionRecord } from '../core/types';
 import {
+  type BatchBundle,
   getBatchBundleByCodeOrIssue,
   listAllDispositionsChronological,
 } from '../db/repository';
@@ -23,10 +24,11 @@ export interface ReleaseGateEvaluation {
  * Shared deterministic release gate evaluated across workflowValidator,
  * Jira issue-updated trigger guard, Rovo actions, MCP tools, and Custom UI.
  */
-export async function evaluateReleaseGate(
+export function evaluateReleaseGateFromData(
+  bundle: BatchBundle | null,
   batchCodeOrIssueKey: string,
-): Promise<ReleaseGateEvaluation> {
-  const bundle = await getBatchBundleByCodeOrIssue(batchCodeOrIssueKey);
+  allDispositions: readonly LedgerDispositionRecord[],
+): ReleaseGateEvaluation {
   if (!bundle) {
     return {
       found: false,
@@ -52,7 +54,6 @@ export async function evaluateReleaseGate(
   const latestDisposition =
     bundle.dispositions[bundle.dispositions.length - 1] ?? null;
 
-  const allDispositions = await listAllDispositionsChronological();
   const ledgerCheck = verifyLedgerChain(allDispositions);
 
   const failedChecks: string[] = [];
@@ -106,4 +107,14 @@ export async function evaluateReleaseGate(
     latestDisposition,
     ledgerIntegrityValid: ledgerCheck.valid,
   };
+}
+
+export async function evaluateReleaseGate(
+  batchCodeOrIssueKey: string,
+): Promise<ReleaseGateEvaluation> {
+  const [bundle, allDispositions] = await Promise.all([
+    getBatchBundleByCodeOrIssue(batchCodeOrIssueKey),
+    listAllDispositionsChronological(),
+  ]);
+  return evaluateReleaseGateFromData(bundle, batchCodeOrIssueKey, allDispositions);
 }

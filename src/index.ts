@@ -1,3 +1,4 @@
+import { runDatabaseMigrations } from './db/migrations';
 import { resolver as uiResolver } from './handlers/resolvers';
 import {
   handleConnectorOnConnectionChange,
@@ -19,6 +20,9 @@ import {
 } from './handlers/workflow-validator';
 
 export const resolver = uiResolver;
+export const lifecycleTrigger = async (): Promise<void> => {
+  await runDatabaseMigrations();
+};
 export const workflowValidator = handleWorkflowValidator;
 export const releaseGuardTrigger = handleReleaseGuardTrigger;
 export const telemetryWebtrigger = handleTelemetryWebtrigger;

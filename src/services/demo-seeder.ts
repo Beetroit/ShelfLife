@@ -4,7 +4,7 @@ import {
   clearTelemetryAndLogsForReset,
   getSetting,
   insertTransitLeg,
-  setSetting,
+  setSettings,
   upsertBatch,
   upsertColdDepot,
   type BatchRecord,
@@ -15,6 +15,7 @@ import {
   ensureConfluenceSopPage,
   getSiteBaseUrl,
   jiraIssueExists,
+  resolveDefaultIssueTypeName,
 } from './jira-confluence';
 import { syncConfluenceSopProperty } from './sop-sync';
 
@@ -249,30 +250,34 @@ export async function seedDemoCrisisWorld(
     ensureConfluenceSopPage(),
   ]);
 
-  if (siteBaseUrl) {
-    await setSetting('site_base_url', siteBaseUrl);
-  }
-
   const sopPageId = sopDetails?.pageId ?? 'sop-local-104';
   const sopPageTitle =
     sopDetails?.title ??
     'SOP-COLD-104: Insulin Glargine 2–8°C Stability & Excursion Release Protocol';
   const sopPageVersion = sopDetails?.versionNumber ?? 1;
 
-  await setSetting('sop_page_id', sopPageId);
-  await setSetting('sop_page_title', sopPageTitle);
-  await setSetting('sop_page_version', String(sopPageVersion));
+  const settingsToWrite: Record<string, string> = {
+    sop_page_id: sopPageId,
+    sop_page_title: sopPageTitle,
+    sop_page_version: String(sopPageVersion),
+  };
+  if (siteBaseUrl) {
+    settingsToWrite.site_base_url = siteBaseUrl;
+  }
   if (sopDetails?.ownerAccountId) {
-    await setSetting('sop_owner_account_id', sopDetails.ownerAccountId);
+    settingsToWrite.sop_owner_account_id = sopDetails.ownerAccountId;
   }
   if (seededByAccountId) {
     const existingQpIds = await getSetting('qp_account_ids');
     if (!existingQpIds?.trim()) {
-      await setSetting('qp_account_ids', seededByAccountId);
+      settingsToWrite.qp_account_ids = seededByAccountId;
     }
   }
 
-  await clearTelemetryAndLogsForReset();
+  await Promise.all([
+    setSettings(settingsToWrite),
+    clearTelemetryAndLogsForReset(),
+  ]);
 
   const specs = buildDemoBatchSpecs(sopPageId, sopPageVersion);
 
@@ -281,61 +286,64 @@ export async function seedDemoCrisisWorld(
   let vc511IssueKey: string | null = null;
 
   if (projectKey) {
-    const existingVx = await getExistingOrCreateDemoIssue({
-      settingKey: 'demo_vx904_issue_key',
-      projectKey,
-      summary: '[COLD-CHAIN] Batch VX-904 — Insulin Glargine (40,000 doses / $1.84M) FRA → LOS',
-      descriptionParagraphs: [
-        'Batch VX-904 carries 40,000 doses of Insulin Glargine ($1,840,000) from Frankfurt (FRA) to Lagos Hub (LOS).',
-        'Leg 1 in Frankfurt already burned ~74% of cumulative USP <1079> stability budget. Monitor Lagos tarmac telemetry and prevent unauthorized release without QP cryptographic sign-off.',
-      ],
-      labels: ['shelflife', 'batch-vx-904', 'cold-chain'],
-    });
+    const issueTypeName = await resolveDefaultIssueTypeName(projectKey);
+    const [existingVx, existingVc] = await Promise.all([
+      getExistingOrCreateDemoIssue({
+        settingKey: 'demo_vx904_issue_key',
+        projectKey,
+        issueTypeName,
+        summary: '[COLD-CHAIN] Batch VX-904 — Insulin Glargine (40,000 doses / $1.84M) FRA → LOS',
+        descriptionParagraphs: [
+          'Batch VX-904 carries 40,000 doses of Insulin Glargine ($1,840,000) from Frankfurt (FRA) to Lagos Hub (LOS).',
+          'Leg 1 in Frankfurt already burned ~74% of cumulative USP <1079> stability budget. Monitor Lagos tarmac telemetry and prevent unauthorized release without QP cryptographic sign-off.',
+        ],
+        labels: ['shelflife', 'batch-vx-904', 'cold-chain'],
+      }),
+      getExistingOrCreateDemoIssue({
+        settingKey: 'demo_vc511_issue_key',
+        projectKey,
+        issueTypeName,
+        summary: '[BREACHED] Batch VC-511 — Pediatric Vaccine (8,500 doses / $420K) BOM → ACC',
+        descriptionParagraphs: [
+          'Batch VC-511 exceeded SOP-COLD-104 Section 4.2 cumulative MKT ceiling (> 8.0°C) with 0% thermal stability budget remaining.',
+          'Release Gate Status: BLOCKED. Any transition to Done/Released must be refused.',
+        ],
+        labels: ['shelflife', 'batch-vc-511', 'shelflife-release-blocked'],
+      }),
+    ]);
     vx904IssueKey = existingVx;
-
-    const existingVc = await getExistingOrCreateDemoIssue({
-      settingKey: 'demo_vc511_issue_key',
-      projectKey,
-      summary: '[BREACHED] Batch VC-511 — Pediatric Vaccine (8,500 doses / $420K) BOM → ACC',
-      descriptionParagraphs: [
-        'Batch VC-511 exceeded SOP-COLD-104 Section 4.2 cumulative MKT ceiling (> 8.0°C) with 0% thermal stability budget remaining.',
-        'Release Gate Status: BLOCKED. Any transition to Done/Released must be refused.',
-      ],
-      labels: ['shelflife', 'batch-vc-511', 'shelflife-release-blocked'],
-    });
     vc511IssueKey = existingVc;
   }
 
   specs[0].batch.jiraIssueKey = vx904IssueKey;
   specs[2].batch.jiraIssueKey = vc511IssueKey;
 
-  const seededBatches: BatchRecord[] = [];
-  for (const spec of specs) {
-    await upsertBatch(spec.batch);
-    seededBatches.push(spec.batch);
+  const seededBatches: BatchRecord[] = specs.map((s) => s.batch);
+  await Promise.all([
+    ...specs.flatMap((spec) => {
+      const profile = getDrugProfile(spec.batch.drugClass);
+      return [
+        upsertBatch(spec.batch),
+        ...spec.legs.map((leg) => {
+          const burn = calculateSegmentBurnPct(leg.avgTempC, leg.durationMins, profile);
+          return insertTransitLeg(
+            `${spec.batch.id}-leg-${leg.legNumber}`,
+            spec.batch.id,
+            leg,
+            burn,
+          );
+        }),
+      ];
+    }),
+    ...DEMO_DEPOTS.map((depot) => upsertColdDepot(depot)),
+  ]);
 
-    const profile = getDrugProfile(spec.batch.drugClass);
-    for (const leg of spec.legs) {
-      const burn = calculateSegmentBurnPct(leg.avgTempC, leg.durationMins, profile);
-      await insertTransitLeg(
-        `${spec.batch.id}-leg-${leg.legNumber}`,
-        spec.batch.id,
-        leg,
-        burn,
-      );
-    }
-  }
-
-  for (const depot of DEMO_DEPOTS) {
-    await upsertColdDepot(depot);
-  }
-
-  let twgSyncedCount = 0;
-  if (onSeedCompleted) {
-    twgSyncedCount = await onSeedCompleted(seededBatches, DEMO_DEPOTS, siteBaseUrl);
-  }
-
-  await syncConfluenceSopProperty(sopPageId);
+  const [twgSyncedCount] = await Promise.all([
+    onSeedCompleted
+      ? onSeedCompleted(seededBatches, DEMO_DEPOTS, siteBaseUrl)
+      : Promise.resolve(0),
+    syncConfluenceSopProperty(sopPageId),
+  ]);
 
   return {
     seededBatches: seededBatches.length,
@@ -353,6 +361,7 @@ export async function seedDemoCrisisWorld(
 async function getExistingOrCreateDemoIssue(params: {
   settingKey: string;
   projectKey: string;
+  issueTypeName: string;
   summary: string;
   descriptionParagraphs: string[];
   labels: string[];
@@ -363,12 +372,13 @@ async function getExistingOrCreateDemoIssue(params: {
   }
   const createdKey = await createColdChainJiraIssue({
     projectKey: params.projectKey,
+    issueTypeName: params.issueTypeName,
     summary: params.summary,
     descriptionParagraphs: params.descriptionParagraphs,
     labels: params.labels,
   });
   if (createdKey) {
-    await setSetting(params.settingKey, createdKey);
+    await setSettings({ [params.settingKey]: createdKey });
   }
   return createdKey;
 }

@@ -6,7 +6,7 @@ import { calculateBatchThermalState, getDrugProfile } from '../core/thermodynami
 import type { DispositionDecision } from '../core/types';
 import {
   getBatchBundleByCodeOrIssue,
-  getSetting,
+  getSettings,
   listAllBatchBundles,
   listAllDispositionsChronological,
   listColdDepots,
@@ -20,7 +20,7 @@ import {
 } from '../services/authz';
 import { seedDemoCrisisWorld } from '../services/demo-seeder';
 import { recordSignedDisposition } from '../services/disposition-service';
-import { evaluateReleaseGate } from '../services/release-gate';
+import { evaluateReleaseGate, evaluateReleaseGateFromData } from '../services/release-gate';
 import { buildSopGovernanceSnapshot, readConfluenceSopProperty } from '../services/sop-sync';
 import {
   getConnectedStakeholders,
@@ -47,16 +47,18 @@ async function getSafeWebtriggerUrl(): Promise<string | null> {
 }
 
 async function buildDashboardPayload(isAdmin: boolean) {
-  const [bundles, depots, allDispositions, webtriggerUrl, sopPageId, sopPageTitle, siteBaseUrl] =
-    await Promise.all([
-      listAllBatchBundles(),
-      listColdDepots(),
-      listAllDispositionsChronological(),
-      isAdmin ? getSafeWebtriggerUrl() : Promise.resolve(null),
-      getSetting('sop_page_id'),
-      getSetting('sop_page_title'),
-      getSetting('site_base_url'),
-    ]);
+  const [bundles, depots, webtriggerUrl, settings] = await Promise.all([
+    listAllBatchBundles(),
+    listColdDepots(),
+    isAdmin ? getSafeWebtriggerUrl() : Promise.resolve(null),
+    getSettings(['sop_page_id', 'sop_page_title', 'site_base_url']),
+  ]);
+  const sopPageId = settings.sop_page_id;
+  const sopPageTitle = settings.sop_page_title;
+  const siteBaseUrl = settings.site_base_url;
+  const allDispositions = bundles
+    .flatMap((b) => b.dispositions)
+    .sort((a, b) => a.timestampIso.localeCompare(b.timestampIso) || a.id.localeCompare(b.id));
 
   const ledgerVerification = verifyLedgerChain(allDispositions);
 
@@ -227,9 +229,8 @@ uiResolver.define('getIssuePanelState', async (req) => {
     bundle.legs,
     bundle.events,
   );
-  const [depots, releaseGate, stakeholders, allDispositions] = await Promise.all([
+  const [depots, stakeholders, allDispositions] = await Promise.all([
     listColdDepots(),
-    evaluateReleaseGate(bundle.batch.batchCode),
     getConnectedStakeholders({
       sopPageId: bundle.batch.sopPageId,
       jiraIssueKey: bundle.batch.jiraIssueKey,
@@ -238,6 +239,11 @@ uiResolver.define('getIssuePanelState', async (req) => {
     }),
     listAllDispositionsChronological(),
   ]);
+  const releaseGate = evaluateReleaseGateFromData(
+    bundle,
+    bundle.batch.batchCode,
+    allDispositions,
+  );
 
   const rescueOptions = rankRescueOptions({
     batchCode: bundle.batch.batchCode,

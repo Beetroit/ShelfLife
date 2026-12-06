@@ -2,8 +2,8 @@ import api, { route } from '@forge/api';
 import { graph, types } from '@forge/teamwork-graph';
 import { calculateBatchThermalState, getDrugProfile } from '../core/thermodynamics';
 import type { ColdDepot } from '../core/types';
-import { getSetting, type BatchRecord } from '../db/repository';
-import { getJiraIssueSummary, readConfluenceSopPage } from './jira-confluence';
+import { getSettings, type BatchRecord } from '../db/repository';
+import { readConfluenceSopPage } from './jira-confluence';
 
 export interface StakeholderContext {
   sopTitle: string;
@@ -106,8 +106,12 @@ export async function syncBatchesAndDepotsToTwg(
   batches: Array<{ batch: BatchRecord; summaryText: string; riskLabel: string }>,
   depots: ColdDepot[],
   siteBaseUrl: string | null,
+  preloadedConnectionId?: string | null,
 ): Promise<number> {
-  const connectionId = await getSetting('twg_connection_id');
+  const connectionId =
+    preloadedConnectionId !== undefined
+      ? preloadedConnectionId
+      : (await getSettings(['twg_connection_id'])).twg_connection_id;
   if (!connectionId) {
     return 0;
   }
@@ -141,8 +145,16 @@ export async function syncBundleToTwg(
   summaryText: string,
   riskLabel: string,
 ): Promise<number> {
-  const siteBaseUrl = await getSetting('site_base_url');
-  return syncBatchesAndDepotsToTwg([{ batch, summaryText, riskLabel }], [], siteBaseUrl);
+  const settings = await getSettings(['twg_connection_id', 'site_base_url']);
+  if (!settings.twg_connection_id) {
+    return 0;
+  }
+  return syncBatchesAndDepotsToTwg(
+    [{ batch, summaryText, riskLabel }],
+    [],
+    settings.site_base_url,
+    settings.twg_connection_id,
+  );
 }
 
 async function runWithRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T> {
@@ -152,9 +164,12 @@ async function runWithRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T
       return await fn();
     } catch (err: unknown) {
       lastError = err;
-      if (attempt < maxAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+      const msg = err instanceof Error ? err.message : '';
+      const nonRetryable = /\b4(0[0134]|22)\b/.test(msg);
+      if (nonRetryable || attempt >= maxAttempts) {
+        break;
       }
+      await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
     }
   }
   throw lastError;
@@ -198,52 +213,56 @@ export async function getConnectedStakeholders(params: {
   useAsUser?: boolean;
 }): Promise<StakeholderContext> {
   const profile = getDrugProfile(params.drugClass);
-  const sopPageId = params.sopPageId ?? (await getSetting('sop_page_id'));
-
-  const sopPage = sopPageId
-    ? await readConfluenceSopPage(sopPageId, params.useAsUser ?? false)
-    : null;
+  const settings = await getSettings(['sop_page_id', 'sop_owner_account_id', 'sop_page_title']);
+  const sopPageId = params.sopPageId ?? settings.sop_page_id;
 
   let sopOwnerName = 'QA Stability Lead (Unassigned)';
-  let sopOwnerAccountId = sopPage?.ownerAccountId ?? (await getSetting('sop_owner_account_id'));
+  let sopOwnerAccountId: string | null = settings.sop_owner_account_id;
   const depotTeams: string[] = ['Lagos Cold-Chain Ops', 'Global Biologics QA'];
   let twgSource: 'TEAMWORK_GRAPH' | 'REST_FALLBACK' = 'REST_FALLBACK';
 
-  // Attempt Teamwork Graph Curated Queries when invoked in a user context
-  if (params.useAsUser && sopPageId && !sopPageId.startsWith('sop-local-')) {
-    try {
-      const ownersRes = await runWithRetry(async () => {
-        const query = `query shelflife_getConfluencePageOwners($id: ID!) {
-          confluencePageOwners(id: $id) {
-            edges {
-              node {
-                accountId
-                name
+  const sopPagePromise = sopPageId
+    ? readConfluenceSopPage(sopPageId, params.useAsUser ?? false)
+    : Promise.resolve(null);
+
+  const twgOwnersPromise =
+    params.useAsUser && sopPageId && !sopPageId.startsWith('sop-local-')
+      ? runWithRetry(async () => {
+          const query = `query shelflife_getConfluencePageOwners($id: ID!) {
+            confluencePageOwners(id: $id) {
+              edges {
+                node {
+                  accountId
+                  name
+                }
               }
             }
+          }`;
+          const r = await api
+            .asUser()
+            .requestTeamworkGraph(query, { id: sopPageId }, 'shelflife_getConfluencePageOwners');
+          if (!r.ok) {
+            throw new Error(`TWG owners query failed: ${r.status}`);
           }
-        }`;
-        const r = await api
-          .asUser()
-          .requestTeamworkGraph(query, { id: sopPageId }, 'shelflife_getConfluencePageOwners');
-        if (!r.ok) {
-          throw new Error(`TWG owners query failed: ${r.status}`);
-        }
-        return (await r.json()) as TwgPageOwnersPayload;
-      });
+          return (await r.json()) as TwgPageOwnersPayload;
+        }).catch((err: unknown) => {
+          console.warn('TWG page owners query fell back to REST:', err);
+          return null;
+        })
+      : Promise.resolve(null);
 
-      const firstOwner = ownersRes.data?.confluencePageOwners?.edges?.find(
-        (e) => e?.node && (e.node.name || e.node.accountId),
-      )?.node;
+  const [sopPage, ownersRes] = await Promise.all([sopPagePromise, twgOwnersPromise]);
+  if (sopPage?.ownerAccountId) {
+    sopOwnerAccountId = sopPage.ownerAccountId;
+  }
 
-      if (firstOwner) {
-        sopOwnerName = firstOwner.name ?? sopOwnerName;
-        sopOwnerAccountId = firstOwner.accountId ?? sopOwnerAccountId;
-        twgSource = 'TEAMWORK_GRAPH';
-      }
-    } catch (err: unknown) {
-      console.warn('TWG page owners query fell back to REST:', err);
-    }
+  const firstOwner = ownersRes?.data?.confluencePageOwners?.edges?.find(
+    (e) => e?.node && (e.node.name || e.node.accountId),
+  )?.node;
+  if (firstOwner) {
+    sopOwnerName = firstOwner.name ?? sopOwnerName;
+    sopOwnerAccountId = firstOwner.accountId ?? sopOwnerAccountId;
+    twgSource = 'TEAMWORK_GRAPH';
   }
 
   // Fallback to Confluence / Jira REST APIs if TWG didn't resolve owner name
@@ -301,14 +320,10 @@ export async function getConnectedStakeholders(params: {
     }
   }
 
-  if (params.jiraIssueKey) {
-    await getJiraIssueSummary(params.jiraIssueKey, params.useAsUser ?? false);
-  }
-
   return {
     sopTitle:
       sopPage?.title ??
-      (await getSetting('sop_page_title')) ??
+      settings.sop_page_title ??
       `${profile.sopCode}: ${profile.displayName} Stability Protocol`,
     sopSection: profile.sopSection,
     sopRuleText: sopPage?.excerptText || profile.sopRuleText || DEFAULT_SOP_FALLBACK_TEXT,

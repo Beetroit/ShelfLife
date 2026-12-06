@@ -84,12 +84,14 @@ export async function handleReleaseGuardTrigger(
     issueKey,
     statusChange.fromString ?? undefined,
   );
-  await addJiraLabel(issueKey, 'shelflife-release-blocked');
-  await addJiraComment(issueKey, [
-    `🚨 CRITICAL COMPLIANCE BREACH — RELEASE BLOCKED BY SHELFLIFE (${gate.batchCode})`,
-    rolledBack
-      ? `Status transition to "${statusChange.toString}" was automatically rolled back${statusChange.fromString ? ` to "${statusChange.fromString}"` : ''}.`
-      : `Attempted transition to "${statusChange.toString}" violated ShelfLife release policy (automatic rollback unavailable on this workflow; label "shelflife-release-blocked" applied).`,
-    `Violations (${gate.sopCitation}): ${gate.failedChecks.join(' | ')}`,
+  await Promise.allSettled([
+    addJiraLabel(issueKey, 'shelflife-release-blocked'),
+    addJiraComment(issueKey, [
+      `🚨 CRITICAL COMPLIANCE BREACH — RELEASE BLOCKED BY SHELFLIFE (${gate.batchCode})`,
+      rolledBack
+        ? `Status transition to "${statusChange.toString}" was automatically rolled back${statusChange.fromString ? ` to "${statusChange.fromString}"` : ''}.`
+        : `Attempted transition to "${statusChange.toString}" violated ShelfLife release policy (automatic rollback unavailable on this workflow; label "shelflife-release-blocked" applied).`,
+      `Violations (${gate.sopCitation}): ${gate.failedChecks.join(' | ')}`,
+    ]),
   ]);
 }

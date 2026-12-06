@@ -53,6 +53,14 @@ modules:
       function: release-guard-fn
       events:
         - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
+        expression: event.changelog != null
+    - key: shelflife-lifecycle-trigger
+      function: lifecycle-fn
+      events:
+        - avi:forge:installed:app
+        - avi:forge:upgraded:app
 
   webtrigger:
     - key: shelflife-telemetry-webtrigger
@@ -267,6 +275,8 @@ modules:
       handler: index.workflowValidator
     - key: release-guard-fn
       handler: index.releaseGuardTrigger
+    - key: lifecycle-fn
+      handler: index.lifecycleTrigger
     - key: webtrigger-fn
       handler: index.telemetryWebtrigger
     - key: a2a-bridge-fn
@@ -304,23 +314,17 @@ permissions:
     - read:jira-work
     - write:jira-work
     - read:jira-user
-    - read:confluence-content.all
-    - write:confluence-content
-    - read:confluence-space.summary
     - read:space:confluence
     - read:page:confluence
     - write:page:confluence
+    - read:content.property:confluence
+    - write:content.property:confluence
     - write:object:jira
     - read:object:jira
     - delete:object:jira
     - read:graph:page:confluence
-    - read:graph:space:confluence
-    - read:graph:issue:jira
-    - read:graph:project:jira
     - read:graph:team:atlassian
     - read:graph:user:atlassian
-    - read:graph:goal:atlassian
-    - read:graph:document:external
 
 remotes:
   - key: shelflife-agent
