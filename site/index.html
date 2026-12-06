@@ -8,183 +8,851 @@
   <style>
     :root {
       color-scheme: dark;
-      --bg: #081120;
-      --card: #0f1b31;
-      --card-2: #14233f;
-      --border: #253a63;
-      --text: #e6edf8;
-      --muted: #98abc9;
-      --brand: #388bff;
-      --danger: #f87168;
-      --ok: #4bce97;
-      --warn: #f5cd47;
+      --bg: #0a0f16;
+      --bg-pane: #0e141d;
+      --bg-inset: #06090e;
+      --bg-input: #080d14;
+      --border: #1e2736;
+      --border-strong: #2d3a4f;
+      --text: #e8eef7;
+      --text-secondary: #a7b4c7;
+      --text-muted: #8492a6;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --accent-indicator: #60a5fa;
+      --danger: #ef4444;
+      --danger-hover: #dc2626;
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Inter, sans-serif;
+      --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
     }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      background: radial-gradient(circle at top right, #13284d 0%, var(--bg) 55%);
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    ::selection {
+      background: rgba(59, 130, 246, 0.32);
       color: var(--text);
-      min-height: 100vh;
-      padding: 28px 16px 48px;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100dvh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
       line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      scrollbar-color: var(--border-strong) var(--bg);
     }
-    main { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
-    header {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px;
+
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      min-height: 100dvh;
+      width: 100%;
     }
-    .brand { display: flex; align-items: center; gap: 12px; }
-    .brand img { width: 40px; height: 40px; }
-    h1 { margin: 0; font-size: 20px; }
-    .sub { color: var(--muted); font-size: 13px; }
-    .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    /* Top edge-to-edge header bar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      padding: 0 28px;
+      height: 56px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .brand img {
+      width: 28px;
+      height: 28px;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .brand-meta {
+      color: var(--text-muted);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .tablist {
+      display: flex;
+      align-items: stretch;
+      height: 56px;
+      gap: 4px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
     .tab-btn {
-      background: var(--card-2); color: var(--muted); border: 1px solid var(--border);
-      padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px;
+      position: relative;
+      appearance: none;
+      background: transparent;
+      border: 0;
+      color: var(--text-secondary);
+      padding: 0 14px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 150ms cubic-bezier(0.22, 1, 0.36, 1);
     }
-    .tab-btn[aria-selected="true"] { background: var(--brand); color: #fff; border-color: var(--brand); }
-    .panel { display: none; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
-    .panel.active { display: flex; flex-direction: column; gap: 16px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
-    .box { background: var(--card-2); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
-    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
-    input, select {
-      width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border);
-      background: #091324; color: var(--text); font-size: 13px;
+
+    .tab-btn:hover {
+      color: var(--text);
     }
-    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+
+    .tab-btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -4px;
+    }
+
+    .tab-btn[aria-selected="true"] {
+      color: var(--text);
+    }
+
+    .tab-btn[aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 8px 0;
+      border-block-end: 2px solid var(--accent-indicator);
+    }
+
+    /* Full-width workspace panels */
+    .workspace {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .panel[hidden] {
+      display: none;
+    }
+
+    .panel-sim {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(460px, 1.05fr) 1fr;
+      min-height: calc(100dvh - 56px);
+    }
+
+    .pane-controls {
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    .pane-inspector {
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-inset);
+      min-width: 0;
+    }
+
+    .section-block {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 24px 28px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .section-block:last-child {
+      border-bottom: 0;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .field-grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+
+    .field-grid-batch {
+      display: grid;
+      grid-template-columns: 1fr 140px;
+      gap: 14px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    input[type="url"],
+    input[type="password"],
+    input[type="text"],
+    input[type="number"],
+    select {
+      width: 100%;
+      height: 38px;
+      padding: 0 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      caret-color: var(--accent);
+      transition: border-color 140ms ease;
+    }
+
+    input:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+      border-color: var(--accent);
+    }
+
+    input::placeholder {
+      color: var(--text-muted);
+    }
+
+    /* Probe temperature readout & calibrated range slider */
+    .probe-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .temp-readout {
+      font-size: 44px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+      color: var(--danger);
+    }
+
+    .status-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .status-tag::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .pill-ok {
+      color: var(--ok);
+    }
+
+    .pill-danger {
+      color: var(--danger);
+    }
+
+    .slider-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    input[type="range"] {
+      --slider-track-size: 6px;
+      --slider-thumb-size: 18px;
+      --slider-track-color: var(--border);
+      --slider-fill-color: var(--danger);
+      --slider-pct: 54.67%;
+      appearance: none;
+      width: 100%;
+      height: 28px;
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    input[type="range"]:focus-visible {
+      outline: 2px solid var(--slider-fill-color);
+      outline-offset: 4px;
+    }
+
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: var(--slider-track-size);
+      border-radius: 999px;
+      background: linear-gradient(
+        to right,
+        var(--slider-fill-color) var(--slider-pct),
+        var(--slider-track-color) var(--slider-pct)
+      );
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: var(--slider-thumb-size);
+      height: var(--slider-thumb-size);
+      margin-top: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+      border-radius: 50%;
+      background: var(--text);
+      border: 2px solid var(--slider-fill-color);
+    }
+
+    input[type="range"]::-moz-range-track {
+      height: var(--slider-track-size);
+      border-radius: 999px;
+      background: var(--slider-track-color);
+    }
+
+    input[type="range"]::-moz-range-progress {
+      height: var(--slider-track-size);
+      border-radius: 999px;
+      background: var(--slider-fill-color);
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: var(--slider-thumb-size);
+      height: var(--slider-thumb-size);
+      border-radius: 50%;
+      background: var(--text);
+      border: 2px solid var(--slider-fill-color);
+    }
+
+    .scale-marks {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .action-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      padding-top: 6px;
+    }
+
     .btn {
-      border: 1px solid var(--border); background: var(--card-2); color: var(--text);
-      padding: 10px 16px; border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 13px;
+      height: 38px;
+      padding: 0 16px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-pane);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 140ms ease, border-color 140ms ease;
     }
-    .btn-primary { background: var(--brand); border-color: var(--brand); color: #fff; }
-    .btn-danger { background: #c9372c; border-color: #c9372c; color: #fff; }
-    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
-    .temp-readout { font-size: 38px; font-weight: 800; font-family: ui-monospace, monospace; }
+
+    .btn:hover:not(:disabled) {
+      border-color: var(--text-secondary);
+    }
+
+    .btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .btn-primary {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .btn-fault {
+      background: transparent;
+      border-color: rgba(239, 68, 68, 0.55);
+      color: #fca5a5;
+    }
+
+    .btn-fault:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.12);
+      border-color: var(--danger);
+    }
+
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    /* Right inspector pane */
+    .inspector-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-pane);
+    }
+
+    .inspector-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .inspector-status {
+      font-size: 12px;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .inspector-status.is-error {
+      color: #fca5a5;
+    }
+
+    .inspector-status.is-ok {
+      color: #6ee7b7;
+    }
+
+    .inspector-body {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: auto;
+    }
+
+    .inspector-pane-section {
+      padding: 20px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .inspector-pane-section + .inspector-pane-section {
+      border-top: 1px solid var(--border);
+      flex: 1;
+    }
+
+    .inspector-sublabel {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
     pre {
-      background: #070e1b; border: 1px solid var(--border); border-radius: 8px; padding: 12px;
-      overflow-x: auto; font-size: 12px; color: #b8d4ff; margin: 0;
+      margin: 0;
+      flex: 1;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: #c8d8ef;
+      white-space: pre-wrap;
+      word-break: break-word;
     }
-    code { font-family: ui-monospace, monospace; color: #9cc3ff; }
-    .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; }
-    .pill-ok { background: rgba(75,206,151,0.16); color: var(--ok); }
-    .pill-danger { background: rgba(248,113,104,0.18); color: var(--danger); }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: #93c5fd;
+    }
+
+    /* Editorial / Spec full-width layout for Docs & Architecture tabs */
+    .spec-layout {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      min-height: calc(100dvh - 56px);
+      width: 100%;
+    }
+
+    .spec-aside {
+      padding: 28px;
+      border-right: 1px solid var(--border);
+      background: var(--bg-pane);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .spec-aside h2 {
+      margin: 0;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+    }
+
+    .spec-aside p {
+      margin: 0;
+      color: var(--text-secondary);
+      font-size: 13px;
+    }
+
+    .spec-main {
+      padding: 28px 36px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .spec-row {
+      display: grid;
+      grid-template-columns: 240px minmax(0, 65ch);
+      gap: 24px;
+      padding: 22px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .spec-row:first-child {
+      padding-top: 0;
+    }
+
+    .spec-row:last-child {
+      border-bottom: 0;
+    }
+
+    .spec-row h3 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .spec-row p {
+      margin: 0;
+      color: var(--text-secondary);
+      font-size: 14px;
+      line-height: 1.6;
+    }
+
+    .kv-list {
+      display: grid;
+      grid-template-columns: 180px 1fr;
+      gap: 8px 16px;
+      font-size: 13px;
+      margin-top: 10px;
+    }
+
+    .kv-key {
+      color: var(--text-muted);
+    }
+
+    .kv-val {
+      color: var(--text);
+      font-family: var(--font-mono);
+      word-break: break-all;
+    }
+
+    @media (max-width: 980px) {
+      .topbar {
+        padding: 0 16px;
+        height: auto;
+        min-height: 56px;
+        flex-wrap: wrap;
+        padding-top: 10px;
+      }
+      .brand-meta {
+        display: none;
+      }
+      .tablist {
+        height: 44px;
+        width: 100%;
+        gap: 0;
+        justify-content: space-between;
+      }
+      .tab-btn {
+        padding: 0 6px;
+        font-size: 12px;
+      }
+      .panel-sim,
+      .spec-layout {
+        grid-template-columns: 1fr;
+        min-height: auto;
+      }
+      .pane-controls {
+        border-right: 0;
+        border-bottom: 1px solid var(--border);
+        padding: 0;
+      }
+      .spec-aside {
+        border-right: 0;
+        border-bottom: 1px solid var(--border);
+        padding: 20px 16px;
+      }
+      .section-block {
+        padding: 20px 16px;
+      }
+      .pane-inspector {
+        min-height: 320px;
+      }
+      .field-grid-2,
+      .field-grid-batch,
+      .spec-row,
+      .kv-list {
+        grid-template-columns: 1fr;
+        gap: 10px;
+      }
+      .spec-main {
+        padding: 20px 16px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+      }
+    }
   </style>
 </head>
 <body>
-  <main>
-    <header>
+  <div class="app-shell">
+    <header class="topbar">
       <div class="brand">
         <img src="/icon-dark.svg" alt="ShelfLife Logo" />
-        <div>
-          <h1>ShelfLife Cold-Chain Telemetry &amp; Connector Portal</h1>
-          <div class="sub">External IoT Reefer Simulator · Teamwork Graph Connector Docs · Zero-PHI Compliance</div>
-        </div>
+        <h1 class="brand-title">ShelfLife Telemetry &amp; Connector Console</h1>
+        <span class="brand-meta">USP &lt;1079&gt; Cold-Chain Gateway</span>
       </div>
-      <div class="tabs" role="tablist">
-        <button class="tab-btn" role="tab" aria-selected="true" data-tab="sim">IoT Reefer Simulator</button>
-        <button class="tab-btn" role="tab" aria-selected="false" data-tab="docs">TWG Connector Docs</button>
-        <button class="tab-btn" role="tab" aria-selected="false" data-tab="arch">Architecture &amp; MCP</button>
-      </div>
+      <nav class="tablist" role="tablist" aria-label="ShelfLife sections">
+        <button id="tabBtnSim" class="tab-btn" type="button" role="tab" aria-selected="true" data-tab="sim">Reefer Simulator</button>
+        <button id="tabBtnDocs" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="docs">TWG Connector</button>
+        <button id="tabBtnArch" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="arch">Architecture &amp; MCP</button>
+      </nav>
     </header>
 
-    <section id="tab-sim" class="panel active">
-      <div class="box">
-        <label for="webhookUrl">Forge Telemetry Webtrigger URL (copied from ShelfLife Command Tower)</label>
-        <input id="webhookUrl" type="url" placeholder="https://.../x1/..." />
-        <label for="webhookSecret" style="margin-top:10px;display:block;">Telemetry Secret (X-Shelflife-Secret)</label>
-        <input id="webhookSecret" type="password" placeholder="Configured SHELFLIFE_TELEMETRY_SECRET" />
-      </div>
-
-      <div class="grid">
-        <div class="box" style="display:flex;flex-direction:column;gap:12px;">
-          <div class="row" style="justify-content:space-between;">
-            <strong>Reefer Unit R-42 Telemetry</strong>
-            <span id="bandPill" class="pill pill-danger">EXCURSION</span>
-          </div>
-          <div id="tempDisplay" class="temp-readout" style="color:var(--danger);">+11.4°C</div>
-          <div>
-            <label for="tempSlider">Container Temperature (°C)</label>
-            <input id="tempSlider" type="range" min="-5" max="25" step="0.2" value="11.4" />
-          </div>
-          <div class="grid">
-            <div>
-              <label for="batchCode">Target Batch</label>
-              <select id="batchCode">
-                <option value="VX-904">VX-904 (Insulin Glargine — FRA → LOS)</option>
-                <option value="MR-208">MR-208 (mRNA Oncology — ZRH → NBO)</option>
-                <option value="VC-511">VC-511 (Pediatric Vaccine — BOM → ACC)</option>
-                <option value="BL-772">BL-772 (Monoclonal Antibody — BRU → JNB)</option>
-              </select>
+    <main class="workspace">
+      <section id="tab-sim" class="panel panel-sim" role="tabpanel" aria-labelledby="tabBtnSim">
+        <div class="pane-controls">
+          <div class="section-block">
+            <div class="section-head">
+              <h2 class="section-title">Forge Webtrigger Connection</h2>
             </div>
-            <div>
-              <label for="durationMins">Excursion Duration (mins)</label>
-              <input id="durationMins" type="number" min="5" max="720" value="35" />
+            <div class="field-grid-2">
+              <div class="field">
+                <label for="webhookUrl">Telemetry Webtrigger URL</label>
+                <input id="webhookUrl" type="url" autocomplete="off" placeholder="https://.../x1/..." />
+              </div>
+              <div class="field">
+                <label for="webhookSecret">Telemetry Secret (X-Shelflife-Secret)</label>
+                <input id="webhookSecret" type="password" autocomplete="off" placeholder="Configured SHELFLIFE_TELEMETRY_SECRET" />
+              </div>
             </div>
           </div>
-          <div>
-            <label for="location">Hub / Tarmac Location</label>
-            <input id="location" type="text" value="Lagos Airport Tarmac (Compressor Fault)" />
+
+          <div class="section-block">
+            <div class="section-head">
+              <h2 class="section-title">Reefer Unit R-42 Probe Reading</h2>
+              <span id="bandPill" class="status-tag pill-danger">EXCURSION</span>
+            </div>
+            <div class="probe-header">
+              <div id="tempDisplay" class="temp-readout">+11.4°C</div>
+              <span class="brand-meta">Approved biologic band: 2.0°C – 8.0°C</span>
+            </div>
+            <div class="slider-wrap">
+              <label for="tempSlider">Container temperature (°C)</label>
+              <input id="tempSlider" type="range" min="-5" max="25" step="0.2" value="11.4" aria-valuetext="+11.4°C" />
+              <div class="scale-marks" aria-hidden="true">
+                <span>-5°C (Freeze)</span>
+                <span>2°C</span>
+                <span>8°C Ceiling</span>
+                <span>25°C Ambient</span>
+              </div>
+            </div>
           </div>
-          <div class="row">
-            <button id="btnCompressorFault" class="btn btn-danger" type="button">
-              Simulate Compressor Failure (+11.4°C)
-            </button>
-            <button id="btnSend" class="btn btn-primary" type="button">
-              Send Telemetry Ping → Jira
-            </button>
+
+          <div class="section-block">
+            <h2 class="section-title">Shipment &amp; Excursion Dispatch</h2>
+            <div class="field-grid-batch">
+              <div class="field">
+                <label for="batchCode">Target Batch</label>
+                <select id="batchCode">
+                  <option value="VX-904">VX-904 — Insulin Glargine (FRA → LOS)</option>
+                  <option value="MR-208">MR-208 — mRNA Oncology (ZRH → NBO)</option>
+                  <option value="VC-511">VC-511 — Pediatric Vaccine (BOM → ACC)</option>
+                  <option value="BL-772">BL-772 — Monoclonal Antibody (BRU → JNB)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="durationMins">Duration (mins)</label>
+                <input id="durationMins" type="number" min="1" max="1440" value="35" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="location">Hub / Tarmac Location</label>
+              <input id="location" type="text" value="Lagos Airport Tarmac (Compressor Fault)" />
+            </div>
+            <div class="action-bar">
+              <button id="btnSend" class="btn btn-primary" type="button">
+                Send Telemetry Ping
+              </button>
+              <button id="btnCompressorFault" class="btn btn-fault" type="button">
+                Inject Compressor Fault (+11.4°C)
+              </button>
+            </div>
           </div>
         </div>
 
-        <div class="box" style="display:flex;flex-direction:column;gap:10px;">
-          <strong>Live Forge Webtrigger Response</strong>
-          <div id="sendStatus" class="sub">Paste your Forge Webtrigger URL and trigger an excursion event.</div>
-          <pre id="responseOutput">{ "status": "waiting" }</pre>
-        </div>
-      </div>
-    </section>
+        <aside class="pane-inspector" aria-live="polite">
+          <div class="inspector-bar">
+            <span class="inspector-title">Telemetry Wire Inspector</span>
+            <span id="sendStatus" class="inspector-status">Ready — enter webtrigger URL and telemetry secret.</span>
+          </div>
+          <div class="inspector-body">
+            <div class="inspector-pane-section">
+              <div class="inspector-sublabel">Outbound Request Payload (POST application/json)</div>
+              <pre id="payloadPreview"></pre>
+            </div>
+            <div class="inspector-pane-section">
+              <div class="inspector-sublabel">Live Forge Webtrigger Response</div>
+              <pre id="responseOutput">{
+  "status": "waiting",
+  "target": "shelflife-telemetry-webtrigger"
+}</pre>
+            </div>
+          </div>
+        </aside>
+      </section>
 
-    <section id="tab-docs" class="panel">
-      <h2 style="margin:0;">Teamwork Graph Connector Documentation (<code>shelflife-connector</code>)</h2>
-      <div class="grid">
-        <div class="box">
-          <h3>1. Data Scope &amp; Zero-PHI Guarantee</h3>
-          <p class="sub">ShelfLife ingests strictly industrial supply-chain logistics metadata as <code>atlassian:document</code> objects: batch codes, drug stability class, cumulative USP &lt;1079&gt; MKT, remaining thermal budget, and cold-storage depot capacities. <strong>Zero patient PHI, PII, emails, calendars, or financial account records are ever stored or ingested.</strong></p>
+      <section id="tab-docs" class="panel spec-layout" role="tabpanel" aria-labelledby="tabBtnDocs" hidden>
+        <aside class="spec-aside">
+          <h2>Teamwork Graph Connector</h2>
+          <p>Module key: <code>shelflife-connector</code></p>
+          <p>Industrial cold-chain logistics synchronization into Atlassian Teamwork Graph with zero patient data ingestion.</p>
+        </aside>
+        <div class="spec-main">
+          <div class="spec-row">
+            <h3>Data Scope &amp; Zero-PHI Guarantee</h3>
+            <p>ShelfLife ingests strictly industrial supply-chain logistics metadata as <code>atlassian:document</code> objects: batch codes, drug stability class, cumulative USP &lt;1079&gt; MKT, remaining thermal budget, and cold-storage depot capacities. Zero patient PHI, PII, emails, calendars, or financial records are ever stored or ingested.</p>
+          </div>
+          <div class="spec-row">
+            <h3>Permissions &amp; Access Controls</h3>
+            <p>Connector objects use <code>ATLASSIAN_WORKSPACE</code> principal permissions (<code>replicatesPermissions: false</code>), matching Atlassian workspace visibility so authorized logistics, QA, and engineering teammates discover live batch dossiers in Rovo Search.</p>
+          </div>
+          <div class="spec-row">
+            <h3>Sync Behavior &amp; Deletion</h3>
+            <p>Configured with <code>syncFidelity: upsert</code> and <code>supportsIncrementalSync: true</code>. Objects upsert on demo seeding, authenticated IoT webtrigger ingestion, and Qualified Person SHA-256 disposition sign-off. Disconnecting clears stored connection state in Forge SQL.</p>
+          </div>
         </div>
-        <div class="box">
-          <h3>2. Permissions &amp; Access Controls</h3>
-          <p class="sub">Connector objects use <code>ATLASSIAN_WORKSPACE</code> principal permissions (<code>replicatesPermissions: false</code>), matching Atlassian workspace visibility so authorized logistics, QA, and engineering teammates can discover live batch dossiers in Rovo Search.</p>
-        </div>
-        <div class="box">
-          <h3>3. Sync Behavior &amp; Deletion</h3>
-          <p class="sub"><code>syncFidelity: upsert</code> with <code>supportsIncrementalSync: true</code>. Objects upsert immediately upon demo seeding, live IoT webtrigger ingestion, and QP cryptographic disposition sign-off. Disconnecting the connector clears stored connection state in Forge SQL.</p>
-        </div>
-      </div>
-    </section>
+      </section>
 
-    <section id="tab-arch" class="panel">
-      <h2 style="margin:0;">Architecture, USP &lt;1079&gt; Physics &amp; Atlassian MCP</h2>
-      <div class="box">
-        <p class="sub"><strong>Zero-Egress Core:</strong> All USP &lt;1079&gt; Arrhenius Mean Kinetic Temperature calculations (&Delta;H = 83.14472 kJ/mol, R = 8.314472 &times; 10<sup>-3</sup> kJ/(mol&middot;K)), Forge SQL ledgers, SHA-256 disposition hash chaining, Rovo Agents/Skills, and Jira workflow gates run 100% natively on Atlassian Forge with $0 LLM billing. This static portal performs inbound-only HTTP POSTs to your Forge Webtrigger.</p>
-        <p class="sub"><strong>Atlassian MCP Endpoint:</strong> <code>https://mcp.atlassian.com/forge/ca60d385-64f2-4265-98cd-c742e2fa0d7c</code></p>
-      </div>
-    </section>
-  </main>
+      <section id="tab-arch" class="panel spec-layout" role="tabpanel" aria-labelledby="tabBtnArch" hidden>
+        <aside class="spec-aside">
+          <h2>Architecture &amp; MCP</h2>
+          <p>Deterministic thermodynamic evaluation, SHA-256 hash-chained GMP dispositions, and Jira release gating running natively on Atlassian Forge.</p>
+        </aside>
+        <div class="spec-main">
+          <div class="spec-row">
+            <h3>Zero-Egress Thermodynamic Core</h3>
+            <div>
+              <p>All USP &lt;1079&gt; Arrhenius Mean Kinetic Temperature calculations, Forge SQL ledgers, SHA-256 disposition hash chaining, Rovo skills, and Jira workflow release gates execute natively on Atlassian Forge. This portal only sends authenticated HTTPS POST requests to your installation's telemetry webtrigger.</p>
+              <div class="kv-list">
+                <span class="kv-key">Activation Energy</span>
+                <span class="kv-val">&Delta;H = 83.14472 kJ/mol</span>
+                <span class="kv-key">Gas Constant</span>
+                <span class="kv-val">R = 8.314472 &times; 10<sup>-3</sup> kJ/(mol&middot;K)</span>
+                <span class="kv-key">Audit Chain</span>
+                <span class="kv-val">SHA-256 prev_hash linked ledger</span>
+              </div>
+            </div>
+          </div>
+          <div class="spec-row">
+            <h3>Atlassian MCP Endpoint</h3>
+            <div>
+              <p>Connect compatible AI clients to ShelfLife's deterministic Rovo MCP tools (<code>get-batch-thermal-state</code>, <code>simulate-delay-impact</code>, <code>rank-rescue-options</code>, <code>check-release-gate</code>, <code>record-qp-disposition</code>):</p>
+              <div class="kv-list">
+                <span class="kv-key">Endpoint URL</span>
+                <span class="kv-val">https://mcp.atlassian.com/forge/ca60d385-64f2-4265-98cd-c742e2fa0d7c</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
 
   <script>
-    const tabs = document.querySelectorAll('.tab-btn');
+    const tabs = Array.from(document.querySelectorAll('.tab-btn'));
     const panels = {
       sim: document.getElementById('tab-sim'),
       docs: document.getElementById('tab-docs'),
       arch: document.getElementById('tab-arch')
     };
+
     function activateTab(key) {
-      tabs.forEach(t => t.setAttribute('aria-selected', t.dataset.tab === key ? 'true' : 'false'));
-      Object.entries(panels).forEach(([k, el]) => el.classList.toggle('active', k === key));
+      tabs.forEach((t) => {
+        const selected = t.dataset.tab === key;
+        t.setAttribute('aria-selected', selected ? 'true' : 'false');
+        t.tabIndex = selected ? 0 : -1;
+      });
+      Object.entries(panels).forEach(([k, el]) => {
+        if (k === key) {
+          el.removeAttribute('hidden');
+        } else {
+          el.setAttribute('hidden', '');
+        }
+      });
     }
-    tabs.forEach(t => t.addEventListener('click', () => activateTab(t.dataset.tab)));
+
+    tabs.forEach((t, idx) => {
+      t.addEventListener('click', () => activateTab(t.dataset.tab));
+      t.addEventListener('keydown', (ev) => {
+        if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
+          ev.preventDefault();
+          const dir = ev.key === 'ArrowRight' ? 1 : -1;
+          const next = tabs[(idx + dir + tabs.length) % tabs.length];
+          next.focus();
+          activateTab(next.dataset.tab);
+        }
+      });
+    });
+
     if (location.hash === '#docs') activateTab('docs');
+    else if (location.hash === '#arch') activateTab('arch');
 
     function isAllowedWebhookUrl(raw) {
       try {
@@ -209,45 +877,87 @@
     const tempSlider = document.getElementById('tempSlider');
     const tempDisplay = document.getElementById('tempDisplay');
     const bandPill = document.getElementById('bandPill');
+    const batchSelect = document.getElementById('batchCode');
+    const durationInput = document.getElementById('durationMins');
+    const locationInput = document.getElementById('location');
+    const payloadPreview = document.getElementById('payloadPreview');
+
+    function buildPayload(eventId) {
+      return {
+        batchCode: batchSelect.value,
+        sensorId: 'REEFER-R42',
+        tempC: Number(tempSlider.value),
+        ambientC: 38.0,
+        durationMins: Number(durationInput.value) || 35,
+        location: locationInput.value,
+        source: 'SHELFLIFE_CKELZ_PORTAL',
+        eventId: eventId || 'portal-preview'
+      };
+    }
+
+    function updatePayloadPreview() {
+      payloadPreview.textContent = JSON.stringify(buildPayload('portal-<timestamp>'), null, 2);
+    }
+
     function updateTempUi() {
       const v = Number(tempSlider.value);
-      tempDisplay.textContent = (v >= 0 ? '+' : '') + v.toFixed(1) + '°C';
+      const min = Number(tempSlider.min);
+      const max = Number(tempSlider.max);
+      const pct = Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100));
+      const formatted = (v >= 0 ? '+' : '') + v.toFixed(1) + '°C';
       const isExcursion = v > 8.0 || v < 2.0;
+
+      tempDisplay.textContent = formatted;
       tempDisplay.style.color = isExcursion ? 'var(--danger)' : 'var(--ok)';
+      tempSlider.setAttribute('aria-valuetext', formatted);
+      tempSlider.style.setProperty('--slider-pct', pct.toFixed(2) + '%');
+      tempSlider.style.setProperty('--slider-fill-color', isExcursion ? 'var(--danger)' : 'var(--ok)');
+
       bandPill.textContent = isExcursion ? 'EXCURSION' : 'SAFE 2–8°C';
-      bandPill.className = 'pill ' + (isExcursion ? 'pill-danger' : 'pill-ok');
+      bandPill.className = 'status-tag ' + (isExcursion ? 'pill-danger' : 'pill-ok');
+      updatePayloadPreview();
     }
+
     tempSlider.addEventListener('input', updateTempUi);
+    batchSelect.addEventListener('change', updatePayloadPreview);
+    durationInput.addEventListener('input', updatePayloadPreview);
+    locationInput.addEventListener('input', updatePayloadPreview);
     updateTempUi();
+
+    const btnSend = document.getElementById('btnSend');
+    const btnFault = document.getElementById('btnCompressorFault');
 
     async function sendPing(overrideTemp) {
       const url = webhookInput.value.trim();
       const statusEl = document.getElementById('sendStatus');
       const outEl = document.getElementById('responseOutput');
+      statusEl.className = 'inspector-status';
+
       if (!url || !isAllowedWebhookUrl(url)) {
-        statusEl.textContent = 'Please enter a valid https://*.atlassian-dev.net or *.atlassian.net Forge Webtrigger URL.';
+        statusEl.className = 'inspector-status is-error';
+        statusEl.textContent = 'Enter a valid https://*.atlassian-dev.net or *.atlassian.net Forge Webtrigger URL.';
         return;
       }
+
       const secret = webhookSecretInput.value.trim();
       if (!secret) {
-        statusEl.textContent = 'Please enter the Telemetry Secret (SHELFLIFE_TELEMETRY_SECRET).';
+        statusEl.className = 'inspector-status is-error';
+        statusEl.textContent = 'Enter the configured SHELFLIFE_TELEMETRY_SECRET.';
         return;
       }
+
       if (typeof overrideTemp === 'number') {
         tempSlider.value = String(overrideTemp);
         updateTempUi();
       }
-      const payload = {
-        batchCode: document.getElementById('batchCode').value,
-        sensorId: 'REEFER-R42',
-        tempC: Number(tempSlider.value),
-        ambientC: 38.0,
-        durationMins: Number(document.getElementById('durationMins').value) || 35,
-        location: document.getElementById('location').value,
-        source: 'SHELFLIFE_CKELZ_PORTAL',
-        eventId: 'portal-' + Date.now()
-      };
-      statusEl.textContent = 'Sending live telemetry POST to Forge...';
+
+      const payload = buildPayload('portal-' + Date.now());
+
+      btnSend.disabled = true;
+      btnFault.disabled = true;
+      statusEl.textContent = 'Dispatching telemetry POST to Forge...';
+      const t0 = performance.now();
+
       try {
         const res = await fetch(url, {
           method: 'POST',
@@ -257,22 +967,28 @@
           },
           body: JSON.stringify(payload)
         });
+        const elapsedMs = Math.round(performance.now() - t0);
         const text = await res.text();
         try {
           outEl.textContent = JSON.stringify(JSON.parse(text), null, 2);
         } catch {
           outEl.textContent = text;
         }
+        statusEl.className = 'inspector-status ' + (res.ok ? 'is-ok' : 'is-error');
         statusEl.textContent = res.ok
-          ? 'HTTP ' + res.status + ' — Jira issue & Teamwork Graph updated!'
-          : 'HTTP ' + res.status + ' — Check batch seeding or payload.';
+          ? 'HTTP ' + res.status + ' (' + elapsedMs + ' ms) — Batch ledger & Jira updated'
+          : 'HTTP ' + res.status + ' (' + elapsedMs + ' ms) — Check secret, batch seeding, or payload';
       } catch (err) {
+        statusEl.className = 'inspector-status is-error';
         statusEl.textContent = 'Request failed: ' + err.message;
+      } finally {
+        btnSend.disabled = false;
+        btnFault.disabled = false;
       }
     }
 
-    document.getElementById('btnSend').addEventListener('click', () => sendPing());
-    document.getElementById('btnCompressorFault').addEventListener('click', () => sendPing(11.4));
+    btnSend.addEventListener('click', () => sendPing());
+    btnFault.addEventListener('click', () => sendPing(11.4));
   </script>
 </body>
 </html>
