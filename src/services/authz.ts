@@ -1,5 +1,5 @@
 import api, { route } from '@forge/api';
-import { getSetting } from '../db/repository';
+import { getSettings } from '../db/repository';
 
 export class AuthorizationError extends Error {
   public readonly statusCode: number;
@@ -148,12 +148,13 @@ export async function assertQpAuthorized(
   expectedAccountId?: string,
   issueKey?: string | null,
 ): Promise<{ accountId: string; displayName: string }> {
-  const [identity, perms, qpGroupName, qpAccountIds] = await Promise.all([
+  const [identity, perms, settings] = await Promise.all([
     getVerifiedCallerIdentity(),
     getCallerJiraPermissions(['EDIT_ISSUES', 'ADMINISTER'], issueKey),
-    getSetting('qp_group_name'),
-    getSetting('qp_account_ids'),
+    getSettings(['qp_group_name', 'qp_account_ids']),
   ]);
+  const qpGroupName = settings.qp_group_name;
+  const qpAccountIds = settings.qp_account_ids;
 
   if (expectedAccountId && expectedAccountId !== identity.accountId) {
     throw new AuthorizationError('Caller account mismatch.', 403);

@@ -104,4 +104,16 @@ export const SCHEMA_MIGRATIONS: readonly MigrationDefinition[] = [
     name: 'v007_add_dispositions_prev_hash_unique',
     statement: `ALTER TABLE dispositions ADD UNIQUE INDEX uq_disp_prev_hash (prev_hash)`,
   },
+  {
+    name: 'v008_idx_disp_signed_id',
+    statement: `CREATE INDEX idx_disp_signed_id ON dispositions (signed_at, id)`,
+  },
+  {
+    name: 'v009_idx_cold_depots_eta',
+    statement: `CREATE INDEX idx_depots_eta ON cold_depots (eta_mins)`,
+  },
+  {
+    name: 'v010_idx_batches_created',
+    statement: `CREATE INDEX idx_batches_created ON batches (created_at)`,
+  },
 ];

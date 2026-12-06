@@ -76,7 +76,9 @@ vi.mock('../db/repository', () => ({
   insertDisposition: vi.fn(async () => undefined),
   updateBatchStatusAndIssue: vi.fn(async () => undefined),
   getSetting: vi.fn(async () => null),
+  getSettings: vi.fn(async () => ({})),
   setSetting: vi.fn(async () => undefined),
+  setSettings: vi.fn(async () => undefined),
 }));
 
 const mockAssertIssueAccess = vi.fn(async (..._args: unknown[]) => undefined);

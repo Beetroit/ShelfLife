@@ -1,0 +1,150 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const executedQueries: Array<{ query: string; params: unknown[] }> = [];
+let mockQueryHandler: (query: string, params: unknown[]) => { rows: unknown[] } = () => ({
+  rows: [],
+});
+const mockMigrationEnqueue = vi.fn();
+const mockMigrationRun = vi.fn(async () => []);
+let mockInstallationUri = 'ari:cloud:ecosystem::installation/tenant-a';
+
+vi.mock('@forge/api', () => ({
+  getAppContext: () => ({
+    installationAri: { toString: () => mockInstallationUri },
+  }),
+}));
+
+vi.mock('@forge/sql', () => ({
+  migrationRunner: {
+    enqueue: (...args: unknown[]) => mockMigrationEnqueue(...args),
+    run: () => mockMigrationRun(),
+  },
+  sql: {
+    prepare: (query: string) => {
+      let bound: unknown[] = [];
+      const stmt = {
+        bindParams: (...params: unknown[]) => {
+          bound = params;
+          return stmt;
+        },
+        execute: async () => {
+          executedQueries.push({ query, params: bound });
+          return mockQueryHandler(query, bound);
+        },
+      };
+      return stmt;
+    },
+  },
+}));
+
+import { ensureDatabaseReady } from '../db/migrations';
+import {
+  getBatchBundleByCodeOrIssue,
+  getSettings,
+  setSettings,
+} from '../db/repository';
+
+describe('repository & migrations optimizations', () => {
+  beforeEach(() => {
+    executedQueries.length = 0;
+    mockQueryHandler = () => ({ rows: [] });
+    mockMigrationEnqueue.mockClear();
+    mockMigrationRun.mockClear();
+    mockMigrationRun.mockResolvedValue([]);
+  });
+
+  it('enqueues migrations only once even if run() fails and retries', async () => {
+    mockInstallationUri = 'ari:cloud:ecosystem::installation/retry-test';
+    mockMigrationRun.mockRejectedValueOnce(new Error('transient sql error'));
+    await expect(ensureDatabaseReady()).rejects.toThrow('transient sql error');
+    const enqueueCountAfterFirst = mockMigrationEnqueue.mock.calls.length;
+    expect(enqueueCountAfterFirst).toBeGreaterThan(0);
+
+    mockMigrationRun.mockResolvedValueOnce([]);
+    await expect(ensureDatabaseReady()).resolves.toBeUndefined();
+    expect(mockMigrationEnqueue.mock.calls.length).toBe(enqueueCountAfterFirst);
+  });
+
+  it('batches getSettings into a single IN (...) query and handles empty keys', async () => {
+    const empty = await getSettings([]);
+    expect(empty).toEqual({});
+    expect(executedQueries).toHaveLength(0);
+
+    mockQueryHandler = () => ({
+      rows: [
+        { setting_key: 'sop_page_id', setting_value: '12345', updated_at: '2026-12-06T00:00:00Z' },
+      ],
+    });
+    const res = await getSettings(['sop_page_id', 'site_base_url']);
+    expect(res).toEqual({
+      sop_page_id: '12345',
+      site_base_url: null,
+    });
+    expect(executedQueries).toHaveLength(1);
+    expect(executedQueries[0].query).toContain('IN (?, ?)');
+  });
+
+  it('batches setSettings into one multi-row upsert', async () => {
+    await setSettings({});
+    expect(executedQueries).toHaveLength(0);
+
+    await setSettings({ a: '1', b: '2' });
+    expect(executedQueries).toHaveLength(1);
+    expect(executedQueries[0].query).toContain('VALUES (?, ?, ?), (?, ?, ?)');
+  });
+
+  it('uses index-friendly lookup and paginates telemetry_events past 1000 rows', async () => {
+    mockQueryHandler = (query, params) => {
+      if (query.includes('FROM batches WHERE')) {
+        return {
+          rows: [
+            {
+              id: 'batch-vx-904',
+              batch_code: 'VX-904',
+              product_name: 'Insulin',
+              drug_class: 'insulin_2_8c',
+              doses: 1000,
+              value_usd: 50000,
+              jira_issue_key: 'COLD-1',
+              sop_page_id: 'sop-1',
+              sop_page_version: 1,
+              origin_hub: 'FRA',
+              dest_hub: 'LOS',
+              status: 'ACTIVE_TRANSIT',
+              created_at: '2026-12-06T00:00:00Z',
+            },
+          ],
+        };
+      }
+      if (query.includes('FROM telemetry_events')) {
+        const offset = Number(params[2] ?? 0);
+        const count = offset === 0 ? 1000 : 12;
+        return {
+          rows: Array.from({ length: count }, (_, idx) => ({
+            id: `ev-${offset + idx}`,
+            batch_id: 'batch-vx-904',
+            sensor_id: 'R42',
+            temp_c: 5.0,
+            ambient_c: 20.0,
+            duration_mins: 15,
+            location: 'LOS',
+            recorded_at: '2026-12-06T00:00:00Z',
+            source: 'WEBHOOK',
+            dedupe_key: `dk-${offset + idx}`,
+          })),
+        };
+      }
+      return { rows: [] };
+    };
+
+    const bundle = await getBatchBundleByCodeOrIssue('vx-904');
+    expect(bundle).not.toBeNull();
+    expect(bundle?.events).toHaveLength(1012);
+
+    const batchLookup = executedQueries.find((q) => q.query.includes('FROM batches WHERE'));
+    expect(batchLookup?.query).toBe(
+      'SELECT * FROM batches WHERE batch_code = ? OR jira_issue_key = ? LIMIT 1',
+    );
+    expect(batchLookup?.params).toEqual(['VX-904', 'VX-904']);
+  });
+});

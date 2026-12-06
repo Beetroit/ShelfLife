@@ -17,7 +17,9 @@ vi.mock('../db/repository', () => ({
   insertTelemetryEventIdempotent: vi.fn(async () => ({ inserted: true })),
   updateBatchStatusAndIssue: vi.fn(async () => undefined),
   getSetting: vi.fn(async () => null),
+  getSettings: vi.fn(async () => ({})),
   setSetting: vi.fn(async () => undefined),
+  setSettings: vi.fn(async () => undefined),
   listAllBatchBundles: vi.fn(async () => []),
   listColdDepots: vi.fn(async () => []),
 }));

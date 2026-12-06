@@ -186,6 +186,23 @@ function mapDispositionRow(row: DispositionRow): LedgerDispositionRecord {
   };
 }
 
+const QUERY_PAGE_SIZE = 1000;
+const MAX_PAGINATED_ROWS = 20000;
+
+async function fetchAllPaginated<T>(
+  fetchPage: (limit: number, offset: number) => Promise<T[]>,
+): Promise<T[]> {
+  const all: T[] = [];
+  for (let offset = 0; offset < MAX_PAGINATED_ROWS; offset += QUERY_PAGE_SIZE) {
+    const page = await fetchPage(QUERY_PAGE_SIZE, offset);
+    all.push(...page);
+    if (page.length < QUERY_PAGE_SIZE) {
+      break;
+    }
+  }
+  return all;
+}
+
 export async function getSetting(key: string): Promise<string | null> {
   await ensureDatabaseReady();
   const res = await sql
@@ -195,26 +212,64 @@ export async function getSetting(key: string): Promise<string | null> {
   return res.rows[0]?.setting_value ?? null;
 }
 
+export async function getSettings(keys: readonly string[]): Promise<Record<string, string | null>> {
+  const result: Record<string, string | null> = {};
+  for (const key of keys) {
+    result[key] = null;
+  }
+  if (keys.length === 0) {
+    return result;
+  }
+
+  await ensureDatabaseReady();
+  const placeholders = keys.map(() => '?').join(', ');
+  const res = await sql
+    .prepare<AppSettingRow>(
+      `SELECT setting_key, setting_value, updated_at FROM app_settings WHERE setting_key IN (${placeholders})`,
+    )
+    .bindParams(...keys)
+    .execute();
+
+  for (const row of res.rows) {
+    result[row.setting_key] = row.setting_value;
+  }
+  return result;
+}
+
 export async function setSetting(key: string, value: string): Promise<void> {
+  await setSettings({ [key]: value });
+}
+
+export async function setSettings(entries: Record<string, string>): Promise<void> {
+  const pairs = Object.entries(entries);
+  if (pairs.length === 0) return;
+
   await ensureDatabaseReady();
   const now = new Date().toISOString();
+  const valuesClause = pairs.map(() => '(?, ?, ?)').join(', ');
+  const params: string[] = [];
+  for (const [key, value] of pairs) {
+    params.push(key, value, now);
+  }
   await sql
     .prepare<UpdateQueryResponse>(
       `INSERT INTO app_settings (setting_key, setting_value, updated_at)
-       VALUES (?, ?, ?)
+       VALUES ${valuesClause}
        ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = VALUES(updated_at)`,
     )
-    .bindParams(key, value, now)
+    .bindParams(...params)
     .execute();
 }
 
 export async function clearTelemetryAndLogsForReset(): Promise<void> {
   await ensureDatabaseReady();
-  await sql.prepare<UpdateQueryResponse>('DELETE FROM telemetry_events').execute();
-  await sql.prepare<UpdateQueryResponse>('DELETE FROM transit_legs').execute();
-  await sql.prepare<UpdateQueryResponse>('DELETE FROM dispositions').execute();
-  await sql.prepare<UpdateQueryResponse>('DELETE FROM cold_depots').execute();
-  await sql.prepare<UpdateQueryResponse>('DELETE FROM batches').execute();
+  await Promise.all([
+    sql.prepare<UpdateQueryResponse>('DELETE FROM telemetry_events').execute(),
+    sql.prepare<UpdateQueryResponse>('DELETE FROM transit_legs').execute(),
+    sql.prepare<UpdateQueryResponse>('DELETE FROM dispositions').execute(),
+    sql.prepare<UpdateQueryResponse>('DELETE FROM cold_depots').execute(),
+    sql.prepare<UpdateQueryResponse>('DELETE FROM batches').execute(),
+  ]);
 }
 
 export async function upsertBatch(batch: BatchRecord): Promise<void> {
@@ -239,12 +294,12 @@ export async function upsertBatch(batch: BatchRecord): Promise<void> {
     )
     .bindParams(
       batch.id,
-      batch.batchCode,
+      batch.batchCode.trim().toUpperCase(),
       batch.productName,
       batch.drugClass,
       batch.doses,
       batch.valueUsd,
-      batch.jiraIssueKey,
+      batch.jiraIssueKey ? batch.jiraIssueKey.trim().toUpperCase() : null,
       batch.sopPageId,
       batch.sopPageVersion,
       batch.originHub,
@@ -369,7 +424,7 @@ export async function updateBatchStatusAndIssue(
       .prepare<UpdateQueryResponse>(
         'UPDATE batches SET status = ?, jira_issue_key = ? WHERE id = ?',
       )
-      .bindParams(status, jiraIssueKey, batchId)
+      .bindParams(status, jiraIssueKey.trim().toUpperCase(), batchId)
       .execute();
   } else {
     await sql
@@ -418,10 +473,16 @@ export async function listColdDepots(): Promise<ColdDepot[]> {
 
 export async function listAllDispositionsChronological(): Promise<LedgerDispositionRecord[]> {
   await ensureDatabaseReady();
-  const res = await sql
-    .prepare<DispositionRow>('SELECT * FROM dispositions ORDER BY signed_at ASC, id ASC LIMIT 500')
-    .execute();
-  return res.rows.map(mapDispositionRow);
+  const rows = await fetchAllPaginated<DispositionRow>(async (limit, offset) => {
+    const res = await sql
+      .prepare<DispositionRow>(
+        'SELECT * FROM dispositions ORDER BY signed_at ASC, id ASC LIMIT ? OFFSET ?',
+      )
+      .bindParams(limit, offset)
+      .execute();
+    return res.rows;
+  });
+  return rows.map(mapDispositionRow);
 }
 
 export async function getLatestDispositionHash(): Promise<string | null> {
@@ -439,29 +500,53 @@ export async function getLatestDispositionHash(): Promise<string | null> {
  */
 export async function listAllBatchBundles(): Promise<BatchBundle[]> {
   await ensureDatabaseReady();
-  const [batchesRes, legsRes, eventsRes, dispositionsRes] = await Promise.all([
-    sql.prepare<BatchRow>('SELECT * FROM batches ORDER BY created_at ASC LIMIT 100').execute(),
-    sql.prepare<TransitLegRow>('SELECT * FROM transit_legs ORDER BY leg_number ASC LIMIT 1000').execute(),
-    sql.prepare<TelemetryEventRow>('SELECT * FROM telemetry_events ORDER BY recorded_at ASC LIMIT 1000').execute(),
-    sql.prepare<DispositionRow>('SELECT * FROM dispositions ORDER BY signed_at ASC, id ASC LIMIT 1000').execute(),
+  const [batchesRes, legRows, eventRows, dispositionRows] = await Promise.all([
+    sql.prepare<BatchRow>('SELECT * FROM batches ORDER BY created_at ASC LIMIT 500').execute(),
+    fetchAllPaginated<TransitLegRow>(async (limit, offset) => {
+      const res = await sql
+        .prepare<TransitLegRow>(
+          'SELECT * FROM transit_legs ORDER BY leg_number ASC LIMIT ? OFFSET ?',
+        )
+        .bindParams(limit, offset)
+        .execute();
+      return res.rows;
+    }),
+    fetchAllPaginated<TelemetryEventRow>(async (limit, offset) => {
+      const res = await sql
+        .prepare<TelemetryEventRow>(
+          'SELECT * FROM telemetry_events ORDER BY recorded_at ASC LIMIT ? OFFSET ?',
+        )
+        .bindParams(limit, offset)
+        .execute();
+      return res.rows;
+    }),
+    fetchAllPaginated<DispositionRow>(async (limit, offset) => {
+      const res = await sql
+        .prepare<DispositionRow>(
+          'SELECT * FROM dispositions ORDER BY signed_at ASC, id ASC LIMIT ? OFFSET ?',
+        )
+        .bindParams(limit, offset)
+        .execute();
+      return res.rows;
+    }),
   ]);
 
   const legsByBatch = new Map<string, TransitLegInput[]>();
-  for (const row of legsRes.rows) {
+  for (const row of legRows) {
     const list = legsByBatch.get(row.batch_id) ?? [];
     list.push(mapLegRow(row));
     legsByBatch.set(row.batch_id, list);
   }
 
   const eventsByBatch = new Map<string, TelemetryReadingInput[]>();
-  for (const row of eventsRes.rows) {
+  for (const row of eventRows) {
     const list = eventsByBatch.get(row.batch_id) ?? [];
     list.push(mapTelemetryRow(row));
     eventsByBatch.set(row.batch_id, list);
   }
 
   const dispositionsByBatch = new Map<string, LedgerDispositionRecord[]>();
-  for (const row of dispositionsRes.rows) {
+  for (const row of dispositionRows) {
     const list = dispositionsByBatch.get(row.batch_id) ?? [];
     list.push(mapDispositionRow(row));
     dispositionsByBatch.set(row.batch_id, list);
@@ -482,7 +567,7 @@ export async function getBatchBundleByCodeOrIssue(
   const normalized = batchCodeOrIssueKey.trim().toUpperCase();
   const batchRes = await sql
     .prepare<BatchRow>(
-      'SELECT * FROM batches WHERE UPPER(batch_code) = ? OR UPPER(jira_issue_key) = ? LIMIT 1',
+      'SELECT * FROM batches WHERE batch_code = ? OR jira_issue_key = ? LIMIT 1',
     )
     .bindParams(normalized, normalized)
     .execute();
@@ -492,32 +577,38 @@ export async function getBatchBundleByCodeOrIssue(
     return null;
   }
 
-  const [legsRes, eventsRes, dispRes] = await Promise.all([
+  const [legsRes, eventRows, dispRows] = await Promise.all([
     sql
       .prepare<TransitLegRow>(
-        'SELECT * FROM transit_legs WHERE batch_id = ? ORDER BY leg_number ASC LIMIT 200',
+        'SELECT * FROM transit_legs WHERE batch_id = ? ORDER BY leg_number ASC LIMIT 500',
       )
       .bindParams(batchRow.id)
       .execute(),
-    sql
-      .prepare<TelemetryEventRow>(
-        'SELECT * FROM telemetry_events WHERE batch_id = ? ORDER BY recorded_at ASC LIMIT 200',
-      )
-      .bindParams(batchRow.id)
-      .execute(),
-    sql
-      .prepare<DispositionRow>(
-        'SELECT * FROM dispositions WHERE batch_id = ? ORDER BY signed_at ASC, id ASC LIMIT 200',
-      )
-      .bindParams(batchRow.id)
-      .execute(),
+    fetchAllPaginated<TelemetryEventRow>(async (limit, offset) => {
+      const res = await sql
+        .prepare<TelemetryEventRow>(
+          'SELECT * FROM telemetry_events WHERE batch_id = ? ORDER BY recorded_at ASC LIMIT ? OFFSET ?',
+        )
+        .bindParams(batchRow.id, limit, offset)
+        .execute();
+      return res.rows;
+    }),
+    fetchAllPaginated<DispositionRow>(async (limit, offset) => {
+      const res = await sql
+        .prepare<DispositionRow>(
+          'SELECT * FROM dispositions WHERE batch_id = ? ORDER BY signed_at ASC, id ASC LIMIT ? OFFSET ?',
+        )
+        .bindParams(batchRow.id, limit, offset)
+        .execute();
+      return res.rows;
+    }),
   ]);
 
   return {
     batch: mapBatchRow(batchRow),
     legs: legsRes.rows.map(mapLegRow),
-    events: eventsRes.rows.map(mapTelemetryRow),
-    dispositions: dispRes.rows.map(mapDispositionRow),
+    events: eventRows.map(mapTelemetryRow),
+    dispositions: dispRows.map(mapDispositionRow),
   };
 }
 
