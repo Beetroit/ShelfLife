@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { enableAtlassianTheme, invokeBridge } from '../../shared/bridge';
+import { enableAtlassianTheme, invokeBridge, openExternalUrl } from '../../shared/bridge';
 import {
   CumulativeFuelBar,
+  MathProofDrawer,
   RiskPill,
   SpoilageCountdown,
   ThermalCurveSvg,
@@ -15,17 +16,19 @@ import type {
 export function IssuePanelApp() {
   const [data, setData] = useState<IssuePanelPayload | null>(null);
   const [gateFeedback, setGateFeedback] = useState<ReleaseGateEvaluation | null>(null);
+  const [certResult, setCertResult] = useState<{ title: string; url: string | null } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const loadPanel = useCallback(async () => {
     try {
       const res = await invokeBridge<IssuePanelPayload>('getIssuePanelState');
       setData(res);
-      setErrorMsg(null);
+      setLoadError(null);
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to load Thermal Heartbeat.');
+      setLoadError(err instanceof Error ? err.message : 'Failed to load Thermal Heartbeat.');
     }
   }, []);
 
@@ -36,13 +39,14 @@ export function IssuePanelApp() {
 
   const handleTestGate = async () => {
     setBusy('gate');
+    setActionError(null);
     try {
       const res = await invokeBridge<{ evaluation: ReleaseGateEvaluation }>('testReleaseGate', {
         batchCode: data?.batch?.batchCode,
       });
       setGateFeedback(res.evaluation);
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Release gate check failed.');
+      setActionError(err instanceof Error ? err.message : 'Release gate check failed.');
     } finally {
       setBusy(null);
     }
@@ -51,7 +55,7 @@ export function IssuePanelApp() {
   const handleSign = async (decision: DispositionDecision, rationale: string) => {
     if (!data?.batch) return;
     setBusy(decision);
-    setErrorMsg(null);
+    setActionError(null);
     try {
       const res = await invokeBridge<{ ok?: boolean; error?: string }>('signDisposition', {
         batchCode: data.batch.batchCode,
@@ -59,21 +63,54 @@ export function IssuePanelApp() {
         rationale,
       });
       if (res?.ok === false) {
-        setErrorMsg(res.error ?? 'Disposition sign-off failed.');
+        setActionError(res.error ?? 'Disposition sign-off failed.');
         return;
       }
       setStatusMsg(`Recorded SHA-256 signed ${decision} disposition for ${data.batch.batchCode}.`);
       setGateFeedback(null);
       await loadPanel();
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Disposition sign-off failed.');
+      setActionError(err instanceof Error ? err.message : 'Disposition sign-off failed.');
     } finally {
       setBusy(null);
     }
   };
 
-  if (errorMsg) {
-    return <div className="sl-banner sl-banner-danger">{errorMsg}</div>;
+  const handlePublishCertificate = async () => {
+    if (!data?.batch) return;
+    setBusy('cert');
+    setActionError(null);
+    try {
+      const res = await invokeBridge<{
+        ok: boolean;
+        title?: string;
+        url?: string | null;
+        error?: string;
+      }>('publishReleaseCertificate', {
+        batchCode: data.batch.batchCode,
+      });
+      if (!res.ok) {
+        setActionError(res.error ?? 'Could not publish Confluence certificate.');
+        return;
+      }
+      setCertResult({ title: res.title ?? 'Confluence Audit Certificate', url: res.url ?? null });
+      setStatusMsg(`Published sealed 21 CFR Part 11 / EU GDP certificate to Confluence.`);
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Could not publish Confluence certificate.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (loadError) {
+    return (
+      <div className="sl-banner sl-banner-danger sl-row" style={{ justifyContent: 'space-between' }}>
+        <span>{loadError}</span>
+        <button type="button" className="sl-btn" onClick={() => void loadPanel()}>
+          Retry
+        </button>
+      </div>
+    );
   }
 
   if (!data) {
@@ -107,6 +144,28 @@ export function IssuePanelApp() {
       </header>
 
       {statusMsg && <div className="sl-banner sl-banner-ok">{statusMsg}</div>}
+      {actionError && (
+        <div className="sl-banner sl-banner-danger sl-row" style={{ justifyContent: 'space-between' }}>
+          <span>{actionError}</span>
+          <button type="button" className="sl-btn" onClick={() => setActionError(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      {certResult && (
+        <div className="sl-banner sl-banner-ok sl-row" style={{ justifyContent: 'space-between' }}>
+          <span>Sealed Confluence Certificate: <strong>{certResult.title}</strong></span>
+          {certResult.url && (
+            <button
+              type="button"
+              className="sl-btn"
+              onClick={() => void openExternalUrl(certResult.url!)}
+            >
+              Open Certificate ↗
+            </button>
+          )}
+        </div>
+      )}
 
       {gateFeedback && (
         <div className={`sl-banner ${gateFeedback.allowed ? 'sl-banner-ok' : 'sl-banner-danger'}`}>
@@ -118,6 +177,7 @@ export function IssuePanelApp() {
       <section className="sl-card sl-stack">
         <ThermalCurveSvg state={thermalState} />
         <CumulativeFuelBar state={thermalState} />
+        <MathProofDrawer state={thermalState} />
       </section>
 
       {stakeholders && (
@@ -184,6 +244,16 @@ export function IssuePanelApp() {
           >
             Authorize Destruction
           </button>
+          {dispositions.length > 0 && (
+            <button
+              type="button"
+              className="sl-btn"
+              disabled={busy !== null}
+              onClick={() => void handlePublishCertificate()}
+            >
+              {busy === 'cert' ? 'Publishing...' : 'Publish Confluence Audit Certificate'}
+            </button>
+          )}
         </div>
         {dispositions.length > 0 && (
           <div className="sl-mono" style={{ color: 'var(--sl-text-subtle)' }}>

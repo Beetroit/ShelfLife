@@ -8,6 +8,7 @@ import {
 import {
   CorridorMapSvg,
   CumulativeFuelBar,
+  MathProofDrawer,
   RiskPill,
   SpoilageCountdown,
   ThermalCurveSvg,
@@ -20,11 +21,15 @@ export function CommandTowerApp() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [qpGroupInput, setQpGroupInput] = useState<string>('shelflife-qp');
+  const [qpAccountsInput, setQpAccountsInput] = useState<string>('');
 
   const loadDashboard = useCallback(async () => {
     try {
       const res = await invokeBridge<DashboardPayload>('getDashboardState');
       setData(res);
+      setQpGroupInput(res.qpGroupName ?? 'shelflife-qp');
+      setQpAccountsInput(res.qpAccountIds ?? '');
       setErrorMsg(null);
       if (res.batches.length > 0) {
         setSelectedCode((prev) =>
@@ -52,8 +57,20 @@ export function CommandTowerApp() {
     try {
       const res = await invokeBridge<DashboardPayload>('launchDemoCrisisWorld');
       setData(res);
+      setQpGroupInput(res.qpGroupName ?? 'shelflife-qp');
+      setQpAccountsInput(res.qpAccountIds ?? '');
       setSelectedCode('VX-904');
-      setStatusNote('Demo Crisis World provisioned (4 batches, 3 cold depots, Confluence SOP & Jira incidents).');
+      const sopLabel =
+        res.seedResult?.sopPageId && !res.seedResult.sopPageId.startsWith('sop-local-')
+          ? `Confluence SOP ${res.seedResult.sopPageId}`
+          : 'Local SOP fallback (Confluence not linked yet)';
+      const twgLabel =
+        (res.seedResult?.twgSyncedCount ?? 0) > 0
+          ? `TWG synced ${res.seedResult?.twgSyncedCount} objects`
+          : 'TWG Connector awaiting Atlassian Admin Connect';
+      setStatusNote(
+        `Demo Crisis World provisioned (${res.batches.length} batches, ${res.depots.length} depots · ${sopLabel} · ${twgLabel}).`,
+      );
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Demo seeding failed.');
     } finally {
@@ -61,21 +78,58 @@ export function CommandTowerApp() {
     }
   };
 
-  const handleInjectSpike = async () => {
-    setBusyAction('spike');
+  const handleInjectSpike = async (tempC = 11.4) => {
+    const targetCode = selectedCode || 'VX-904';
+    setBusyAction(tempC < 0 ? 'freeze' : 'spike');
     setErrorMsg(null);
     try {
       const res = await invokeBridge<DashboardPayload>('injectCrisisSpike', {
-        batchCode: 'VX-904',
-        tempC: 11.4,
-        durationMins: 35,
-        location: 'Lagos Airport Tarmac (Compressor Fault)',
+        batchCode: targetCode,
+        tempC,
+        durationMins: tempC < 0 ? 15 : 35,
+        location:
+          tempC < 0
+            ? 'Cold Vault Thermostat Fault (Sub-Zero Freeze)'
+            : 'Lagos Airport Tarmac (Compressor Fault)',
       });
       setData(res);
-      setSelectedCode('VX-904');
-      setStatusNote('Injected +11.4°C tarmac compressor excursion on VX-904 & updated Jira / TWG.');
+      setSelectedCode(targetCode);
+      setStatusNote(
+        `Injected ${tempC >= 0 ? '+' : ''}${tempC}°C excursion on ${targetCode} & updated Jira / TWG.`,
+      );
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Excursion injection failed.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveQpConfig = async () => {
+    setBusyAction('qp');
+    setErrorMsg(null);
+    try {
+      await invokeBridge('updateQpConfig', {
+        qpGroupName: qpGroupInput,
+        qpAccountIds: qpAccountsInput,
+      });
+      setStatusNote('Updated Qualified Person (QP) authorization roster.');
+      await loadDashboard();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed updating QP roster.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRotateSecret = async () => {
+    setBusyAction('rotate');
+    setErrorMsg(null);
+    try {
+      const res = await invokeBridge<{ ok: boolean; telemetrySecret: string }>('rotateTelemetrySecret');
+      setData((prev) => (prev ? { ...prev, telemetrySecret: res.telemetrySecret } : prev));
+      setStatusNote('Rotated installation telemetry ingest secret.');
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed rotating telemetry secret.');
     } finally {
       setBusyAction(null);
     }
@@ -114,20 +168,21 @@ export function CommandTowerApp() {
     }
   };
 
-  const handleCopyWebhook = async () => {
-    if (!data?.webtriggerUrl) return;
+  const copyText = async (value: string, label: string) => {
     try {
-      await navigator.clipboard.writeText(data.webtriggerUrl);
-      setStatusNote('Live Telemetry Webtrigger URL copied to clipboard.');
+      await navigator.clipboard.writeText(value);
+      setStatusNote(`${label} copied to clipboard.`);
     } catch {
-      setStatusNote('Copy manually from the webhook input box below.');
+      setStatusNote(`Copy ${label} manually from the box below.`);
     }
   };
 
   const selectedItem =
     data?.batches.find((b) => b.batch.batchCode === selectedCode) ?? data?.batches[0] ?? null;
 
-  const simulatorUrl = 'https://shelflife.ckellz.dev';
+  const simulatorUrl = data?.webtriggerUrl
+    ? `https://shelflife.ckellz.dev/?webhook=${encodeURIComponent(data.webtriggerUrl)}&batch=${encodeURIComponent(selectedItem?.batch.batchCode ?? 'VX-904')}`
+    : 'https://shelflife.ckellz.dev';
 
   return (
     <main className="sl-stack" style={{ maxWidth: 1120, margin: '0 auto' }}>
@@ -151,9 +206,17 @@ export function CommandTowerApp() {
             type="button"
             className="sl-btn sl-btn-danger"
             disabled={busyAction !== null || !data?.batches.length}
-            onClick={() => void handleInjectSpike()}
+            onClick={() => void handleInjectSpike(11.4)}
           >
-            {busyAction === 'spike' ? 'Injecting...' : 'Inject +11.4°C Spike (VX-904)'}
+            {busyAction === 'spike' ? 'Injecting...' : `Inject +11.4°C Spike (${selectedItem?.batch.batchCode ?? 'VX-904'})`}
+          </button>
+          <button
+            type="button"
+            className="sl-btn"
+            disabled={busyAction !== null || !data?.batches.length}
+            onClick={() => void handleInjectSpike(-1.5)}
+          >
+            {busyAction === 'freeze' ? 'Freezing...' : `Test -1.5°C Freeze`}
           </button>
           <button
             type="button"
@@ -299,6 +362,7 @@ export function CommandTowerApp() {
                   </div>
                   <ThermalCurveSvg state={selectedItem.thermalState} />
                   <CumulativeFuelBar state={selectedItem.thermalState} />
+                  <MathProofDrawer state={selectedItem.thermalState} />
                   {selectedItem.rescueOptions[0] && (
                     <div className="sl-banner sl-banner-ok">
                       <strong>Top Recommended Action:</strong>{' '}
@@ -311,29 +375,157 @@ export function CommandTowerApp() {
             </section>
           )}
 
-          <footer className="sl-card sl-row" style={{ justifyContent: 'space-between' }}>
-            <div className="sl-stack" style={{ gap: 4, flex: '1 1 320px', minInlineSize: 0 }}>
-              <strong>External IoT Reefer Simulator &amp; Webhook</strong>
-              <span className="sl-mono" style={{ overflowWrap: 'anywhere', color: 'var(--sl-text-subtle)' }}>
-                {data.webtriggerUrl ??
-                  (data.isAdmin
-                    ? 'Run forge install & reload to display live webtrigger URL'
-                    : 'Admin-only: live webtrigger URL hidden for non-admin users')}
+          <section className="sl-card sl-row" style={{ justifyContent: 'space-between' }}>
+            <div className="sl-row">
+              <span
+                className={`sl-pill ${
+                  data.sopPageId && !data.sopPageId.startsWith('sop-local-')
+                    ? 'sl-pill-healthy'
+                    : 'sl-pill-warning'
+                }`}
+              >
+                {data.sopPageId && !data.sopPageId.startsWith('sop-local-')
+                  ? `CONFLUENCE SOP LINKED (${data.sopPageId})`
+                  : 'CONFLUENCE SOP: LOCAL FALLBACK'}
+              </span>
+              <span className={`sl-pill ${data.twgConnected ? 'sl-pill-healthy' : 'sl-pill-warning'}`}>
+                {data.twgConnected
+                  ? 'TWG CONNECTOR: CONNECTED'
+                  : 'TWG CONNECTOR: AWAITING ADMIN CONNECT'}
               </span>
             </div>
-            <div className="sl-row">
-              {data.webtriggerUrl && (
-                <button type="button" className="sl-btn" onClick={() => void handleCopyWebhook()}>
-                  Copy Webhook URL
-                </button>
-              )}
+            {data.siteBaseUrl && data.sopPageId && !data.sopPageId.startsWith('sop-local-') && (
               <button
                 type="button"
-                className="sl-btn sl-btn-primary"
-                onClick={() => void openExternalUrl(simulatorUrl)}
+                className="sl-btn"
+                onClick={() =>
+                  void openExternalUrl(
+                    `${data.siteBaseUrl!.replace(/\/$/, '')}/wiki/pages/viewpage.action?pageId=${data.sopPageId}`,
+                  )
+                }
               >
-                Open shelflife.ckellz.dev Simulator ↗
+                Open Confluence SOP ↗
               </button>
+            )}
+          </section>
+
+          {data.depots.length > 0 && (
+            <section className="sl-card sl-stack">
+              <strong>Qualified Backup Cold Depots ({data.depots.length})</strong>
+              <div className="sl-table-wrap">
+                <table className="sl-table">
+                  <thead>
+                    <tr>
+                      <th>Depot</th>
+                      <th>Region</th>
+                      <th>Band</th>
+                      <th>Free Pallets</th>
+                      <th>ETA</th>
+                      <th>Reroute Cost</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.depots.map((d) => (
+                      <tr key={d.id}>
+                        <td><strong>{d.name}</strong></td>
+                        <td>{d.region}</td>
+                        <td className="sl-mono">{d.tempBand}</td>
+                        <td className="sl-mono">{d.freePallets}/{d.capacityPallets}</td>
+                        <td className="sl-mono">{d.etaMins}m</td>
+                        <td className="sl-mono">${d.rerouteCostUsd.toLocaleString('en-US')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          {data.isAdmin && (
+            <section className="sl-card sl-stack">
+              <strong>Qualified Person (QP) Sign-Off Roster</strong>
+              <div className="sl-row">
+                <input
+                  type="text"
+                  aria-label="QP Jira Group Name"
+                  value={qpGroupInput}
+                  onChange={(e) => setQpGroupInput(e.target.value)}
+                  placeholder="Jira group (default: shelflife-qp)"
+                  style={{ flex: '1 1 180px', padding: '6px 8px' }}
+                />
+                <input
+                  type="text"
+                  aria-label="QP Account IDs"
+                  value={qpAccountsInput}
+                  onChange={(e) => setQpAccountsInput(e.target.value)}
+                  placeholder="Comma-separated Atlassian accountIds"
+                  style={{ flex: '2 1 260px', padding: '6px 8px' }}
+                />
+                <button
+                  type="button"
+                  className="sl-btn"
+                  disabled={busyAction !== null}
+                  onClick={() => void handleSaveQpConfig()}
+                >
+                  {busyAction === 'qp' ? 'Saving...' : 'Save QP Roster'}
+                </button>
+              </div>
+            </section>
+          )}
+
+          <footer className="sl-card sl-stack">
+            <div className="sl-row" style={{ justifyContent: 'space-between' }}>
+              <div className="sl-stack" style={{ gap: 4, flex: '1 1 320px', minInlineSize: 0 }}>
+                <strong>External IoT Reefer Simulator &amp; Webhook</strong>
+                <span className="sl-mono" style={{ overflowWrap: 'anywhere', color: 'var(--sl-text-subtle)' }}>
+                  {data.webtriggerUrl ??
+                    (data.isAdmin
+                      ? 'Run forge install & reload to display live webtrigger URL'
+                      : 'Admin-only: live webtrigger URL & secret hidden for non-admin users')}
+                </span>
+                {data.isAdmin && data.telemetrySecret && (
+                  <span className="sl-mono" style={{ overflowWrap: 'anywhere', color: 'var(--sl-text-subtle)' }}>
+                    Installation Telemetry Secret (X-Shelflife-Secret): {data.telemetrySecret}
+                  </span>
+                )}
+              </div>
+              <div className="sl-row">
+                {data.webtriggerUrl && (
+                  <button
+                    type="button"
+                    className="sl-btn"
+                    onClick={() => void copyText(data.webtriggerUrl!, 'Webtrigger URL')}
+                  >
+                    Copy Webhook URL
+                  </button>
+                )}
+                {data.isAdmin && data.telemetrySecret && (
+                  <>
+                    <button
+                      type="button"
+                      className="sl-btn"
+                      onClick={() => void copyText(data.telemetrySecret!, 'Telemetry Secret')}
+                    >
+                      Copy Secret
+                    </button>
+                    <button
+                      type="button"
+                      className="sl-btn"
+                      disabled={busyAction !== null}
+                      onClick={() => void handleRotateSecret()}
+                    >
+                      Rotate Secret
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="sl-btn sl-btn-primary"
+                  onClick={() => void openExternalUrl(simulatorUrl)}
+                >
+                  Open shelflife.ckellz.dev Simulator ↗
+                </button>
+              </div>
             </div>
           </footer>
         </>

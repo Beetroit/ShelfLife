@@ -787,9 +787,9 @@
         </aside>
         <div class="spec-main">
           <div class="spec-row">
-            <h3>Zero-Egress Thermodynamic Core</h3>
+            <h3>Atlassian-Native Thermodynamic Core</h3>
             <div>
-              <p>All USP &lt;1079&gt; Arrhenius Mean Kinetic Temperature calculations, Forge SQL ledgers, SHA-256 disposition hash chaining, Rovo skills, and Jira workflow release gates execute natively on Atlassian Forge. This portal only sends authenticated HTTPS POST requests to your installation's telemetry webtrigger.</p>
+              <p>All USP &lt;1079&gt; Arrhenius Mean Kinetic Temperature calculations, Forge SQL ledgers, SHA-256 disposition hash chaining, Rovo skills, and Jira workflow release gates execute natively inside Atlassian Forge with zero patient PHI. This portal only sends authenticated HTTPS POST requests to your installation's telemetry webtrigger.</p>
               <div class="kv-list">
                 <span class="kv-key">Activation Energy</span>
                 <span class="kv-val">&Delta;H = 83.14472 kJ/mol</span>
@@ -797,6 +797,20 @@
                 <span class="kv-val">R = 8.314472 &times; 10<sup>-3</sup> kJ/(mol&middot;K)</span>
                 <span class="kv-key">Audit Chain</span>
                 <span class="kv-val">SHA-256 prev_hash linked ledger</span>
+              </div>
+            </div>
+          </div>
+          <div class="spec-row" id="depots">
+            <h3>Qualified Cold-Storage Depot Network</h3>
+            <div>
+              <p>Backup cold-chain depots indexed via <code>graph:connector</code> and ranked deterministically against batch spoilage countdowns:</p>
+              <div class="kv-list">
+                <span class="kv-key" id="depot-depot-lagos-b">Lagos PharmaVault B</span>
+                <span class="kv-val">West Africa · 2–8°C · 45m ETA · 6/24 pallets free · $8,500 reroute</span>
+                <span class="kv-key" id="depot-depot-ikeja">Ikeja CryoHub</span>
+                <span class="kv-val">West Africa · 2–8°C / -70°C · 80m ETA · 4/18 pallets free · $6,200 reroute</span>
+                <span class="kv-key" id="depot-depot-tema">Tema Port ColdStore</span>
+                <span class="kv-val">West Africa · 2–8°C · 140m ETA · 11/32 pallets free · $11,000 reroute</span>
               </div>
             </div>
           </div>
@@ -880,6 +894,10 @@
     const tempDisplay = document.getElementById('tempDisplay');
     const bandPill = document.getElementById('bandPill');
     const batchSelect = document.getElementById('batchCode');
+    const paramBatch = (params.get('batch') || '').trim().toUpperCase();
+    if (paramBatch && Array.from(batchSelect.options).some((opt) => opt.value === paramBatch)) {
+      batchSelect.value = paramBatch;
+    }
     const durationInput = document.getElementById('durationMins');
     const locationInput = document.getElementById('location');
     const payloadPreview = document.getElementById('payloadPreview');

@@ -1,6 +1,6 @@
 import api, { route } from '@forge/api';
 import { calculateBatchThermalState, getDrugProfile } from '../core/thermodynamics';
-import type { BatchThermalState } from '../core/types';
+import type { BatchThermalState, RiskLevel } from '../core/types';
 import { type BatchRecord, listAllBatchBundles } from '../db/repository';
 
 const SOP_SUMMARY_PROP_KEY = 'shelflife-governed-summary';
@@ -13,6 +13,7 @@ export interface SopGovernanceBatchItem {
 export interface SopGovernanceSnapshot {
   pageId: string | null;
   isDirectSopPage: boolean;
+  sopMaxMktCeilingC: number;
   totalBatches: number;
   totalDoses: number;
   totalValueUsd: number;
@@ -31,7 +32,48 @@ interface ConfluencePropertiesListResponse {
   results?: ConfluencePropertyItem[];
 }
 
-export async function buildSopGovernanceSnapshot(pageId?: string): Promise<SopGovernanceSnapshot> {
+export function applySopCeilingOverrideToSnapshot(
+  snapshot: SopGovernanceSnapshot,
+  sopCeilingC: number,
+): SopGovernanceSnapshot {
+  const updatedBatches = snapshot.batches.map((item) => {
+    if (item.thermalState.safeMaxC <= 0) {
+      return item;
+    }
+    const breached =
+      item.thermalState.freezeDamaged ||
+      item.thermalState.remainingBudgetPct <= 0 ||
+      item.thermalState.cumulativeMktC > sopCeilingC;
+    const riskLevel: RiskLevel =
+      breached || item.thermalState.remainingBudgetPct <= 0
+        ? 'BREACHED'
+        : item.thermalState.remainingBudgetPct <= 25
+          ? 'CRITICAL'
+          : item.thermalState.remainingBudgetPct <= 60
+            ? 'WARNING'
+            : 'HEALTHY';
+    return {
+      ...item,
+      thermalState: {
+        ...item.thermalState,
+        sopMaxMktC: sopCeilingC,
+        cumulativeBreached: breached,
+        riskLevel,
+      },
+    };
+  });
+
+  return {
+    ...snapshot,
+    sopMaxMktCeilingC: sopCeilingC,
+    batches: updatedBatches,
+  };
+}
+
+export async function buildSopGovernanceSnapshot(
+  pageId?: string,
+  sopCeilingOverrideC?: number | null,
+): Promise<SopGovernanceSnapshot> {
   const cleanPageId = pageId?.trim() || undefined;
   const allBundles = await listAllBatchBundles();
 
@@ -40,10 +82,24 @@ export async function buildSopGovernanceSnapshot(pageId?: string): Promise<SopGo
     : [];
   const isDirectSopPage = matchingBundles.length > 0;
   const relevantBundles = isDirectSopPage ? matchingBundles : allBundles;
+  const ceiling =
+    sopCeilingOverrideC !== undefined && sopCeilingOverrideC !== null && Number.isFinite(sopCeilingOverrideC)
+      ? sopCeilingOverrideC
+      : 8.0;
 
   const batches = relevantBundles.map(({ batch, legs, events }) => {
     const profile = getDrugProfile(batch.drugClass);
-    const fullState = calculateBatchThermalState(batch.batchCode, profile, legs, events);
+    const applyOverride =
+      sopCeilingOverrideC !== undefined && sopCeilingOverrideC !== null && profile.safeMaxC > 0
+        ? sopCeilingOverrideC
+        : undefined;
+    const fullState = calculateBatchThermalState(
+      batch.batchCode,
+      profile,
+      legs,
+      events,
+      applyOverride,
+    );
     // Trim legBreakdowns from Confluence property snapshot to stay safely under Confluence's 32 KB limit
     const thermalState: BatchThermalState = { ...fullState, legBreakdowns: [] };
     return { batch, thermalState };
@@ -55,6 +111,7 @@ export async function buildSopGovernanceSnapshot(pageId?: string): Promise<SopGo
   return {
     pageId: cleanPageId ?? null,
     isDirectSopPage,
+    sopMaxMktCeilingC: ceiling,
     totalBatches: batches.length,
     totalDoses,
     totalValueUsd,
@@ -162,6 +219,8 @@ export async function readConfluenceSopProperty(
       return {
         pageId: cleanPageId,
         isDirectSopPage: true,
+        sopMaxMktCeilingC:
+          typeof parsed.sopMaxMktCeilingC === 'number' ? parsed.sopMaxMktCeilingC : 8.0,
         totalBatches: parsed.totalBatches,
         totalDoses: typeof parsed.totalDoses === 'number' ? parsed.totalDoses : 0,
         totalValueUsd: typeof parsed.totalValueUsd === 'number' ? parsed.totalValueUsd : 0,

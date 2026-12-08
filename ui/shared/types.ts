@@ -121,9 +121,20 @@ export interface DashboardPayload {
   dispositions: LedgerDispositionRecord[];
   ledgerVerification: LedgerVerificationResult;
   webtriggerUrl: string | null;
+  telemetrySecret?: string | null;
+  twgConnected?: boolean;
+  qpGroupName?: string;
+  qpAccountIds?: string;
   sopPageId: string | null;
   sopPageTitle: string | null;
   siteBaseUrl: string | null;
+  seedResult?: {
+    sopPageId: string;
+    sopPageTitle: string;
+    vx904IssueKey: string | null;
+    vc511IssueKey: string | null;
+    twgSyncedCount: number;
+  };
 }
 
 export interface ReleaseGateEvaluation {
@@ -165,6 +176,9 @@ export interface ConfluenceBylinePayload {
   ok: boolean;
   pageId: string | null;
   isDirectSopPage: boolean;
+  sopMaxMktCeilingC?: number;
+  liveSopTitle?: string | null;
+  liveSopVersion?: number | null;
   totalBatches: number;
   totalDoses: number;
   totalValueUsd: number;

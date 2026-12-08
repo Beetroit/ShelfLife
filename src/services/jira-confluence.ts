@@ -60,6 +60,7 @@ export interface ConfluenceSopDetails {
   ownerAccountId: string | null;
   webUiPath: string | null;
   excerptText: string;
+  parsedMaxMktC: number | null;
 }
 
 function getClient(useAsUser: boolean) {
@@ -288,6 +289,25 @@ function buildSopStorageHtml(): string {
   ].join('');
 }
 
+export function parseSopMaxMktCeilingC(text: string): number | null {
+  const normalized = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const patterns = [
+    /maximum permitted cumulative mkt[^0-9\-+]*([+-]?\d+(?:\.\d+)?)\s*°?\s*c/i,
+    /cumulative(?:\s+usp\s*<1079>)?\s+mkt\s*(?:<=|≤|<|ceiling|max|limit)[^0-9\-+]*([+-]?\d+(?:\.\d+)?)\s*°?\s*c/i,
+    /sop\s*max\s*mkt[^0-9\-+]*([+-]?\d+(?:\.\d+)?)\s*°?\s*c/i,
+  ];
+  for (const re of patterns) {
+    const m = re.exec(normalized);
+    if (m) {
+      const val = Number(m[1]);
+      if (Number.isFinite(val) && val >= -90 && val <= 40) {
+        return val;
+      }
+    }
+  }
+  return null;
+}
+
 export async function ensureConfluenceSopPage(): Promise<ConfluenceSopDetails | null> {
   try {
     let spacesRes = await api
@@ -322,6 +342,7 @@ export async function ensureConfluenceSopPage(): Promise<ConfluenceSopDetails | 
           webUiPath: page._links?.webui ?? null,
           excerptText:
             'Section 4.2: Cumulative USP <1079> MKT <= 8.0°C and remaining thermal budget > 0% across all transit legs; freeze (< 0.0°C) mandates rejection; QP cryptographic sign-off required (Section 4.3).',
+          parsedMaxMktC: 8.0,
         };
       }
     }
@@ -354,6 +375,7 @@ export async function ensureConfluenceSopPage(): Promise<ConfluenceSopDetails | 
       webUiPath: created._links?.webui ?? null,
       excerptText:
         'Section 4.2: Cumulative USP <1079> MKT <= 8.0°C and remaining thermal budget > 0% across all transit legs; freeze (< 0.0°C) mandates rejection; QP cryptographic sign-off required (Section 4.3).',
+      parsedMaxMktC: 8.0,
     };
   } catch (err: unknown) {
     console.warn('Confluence SOP setup skipped:', err);
@@ -383,8 +405,204 @@ export async function readConfluenceSopPage(
       ownerAccountId: page.ownerId ?? page.authorId ?? null,
       webUiPath: page._links?.webui ?? null,
       excerptText: plain.slice(0, 480),
+      parsedMaxMktC: parseSopMaxMktCeilingC(plain),
     };
   } catch {
     return null;
+  }
+}
+
+export interface PublishCertificateInput {
+  batchCode: string;
+  productName: string;
+  doses: number;
+  valueUsd: number;
+  originHub: string;
+  destHub: string;
+  jiraIssueKey: string | null;
+  sopPageId: string | null;
+  sopTitle: string;
+  sopCitation: string;
+  cumulativeMktC: number;
+  sopMaxMktC: number;
+  remainingBudgetPct: number;
+  riskLevel: string;
+  legRows: Array<{
+    legNumber: number;
+    hubName: string;
+    carrier: string;
+    durationMins: number;
+    avgTempC: number;
+    peakTempC: number;
+    legMktC: number;
+    budgetBurnedPct: number;
+  }>;
+  decision: string;
+  qpDisplayName: string;
+  qpAccountId: string;
+  rationale: string;
+  prevHash: string;
+  recordHash: string;
+  timestampIso: string;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildCertificateStorageHtml(input: PublishCertificateInput): string {
+  const legRowsHtml = input.legRows
+    .map(
+      (l) =>
+        `<tr><td>Leg ${l.legNumber}</td><td>${escapeHtml(l.hubName)}</td><td>${escapeHtml(l.carrier)}</td><td>${l.durationMins}m</td><td>${l.avgTempC}°C</td><td>${l.peakTempC}°C</td><td>${l.legMktC}°C</td><td>${l.budgetBurnedPct}%</td></tr>`,
+    )
+    .join('');
+
+  return [
+    `<h1>21 CFR Part 11 / EU GDP Batch Disposition Certificate — ${escapeHtml(input.batchCode)}</h1>`,
+    `<p><strong>Product:</strong> ${escapeHtml(input.productName)} | <strong>Corridor:</strong> ${escapeHtml(input.originHub)} &rarr; ${escapeHtml(input.destHub)} | <strong>Volume:</strong> ${input.doses.toLocaleString('en-US')} doses ($${input.valueUsd.toLocaleString('en-US')})</p>`,
+    `<p><strong>Governing Protocol:</strong> ${escapeHtml(input.sopTitle)} (${escapeHtml(input.sopCitation)}) | <strong>Linked Jira Incident:</strong> ${escapeHtml(input.jiraIssueKey ?? 'N/A')}</p>`,
+    '<h2>Deterministic USP &lt;1079&gt; Arrhenius MKT Summary</h2>',
+    `<p><strong>Cumulative MKT:</strong> ${input.cumulativeMktC}°C (SOP Max ${input.sopMaxMktC}°C) | <strong>Remaining Thermal Budget:</strong> ${input.remainingBudgetPct}% | <strong>Risk Classification:</strong> ${escapeHtml(input.riskLevel)}</p>`,
+    '<table><thead><tr><th>Leg</th><th>Location</th><th>Carrier / Sensor</th><th>Duration</th><th>Avg Temp</th><th>Peak Temp</th><th>Leg MKT</th><th>Burn %</th></tr></thead>',
+    `<tbody>${legRowsHtml}</tbody></table>`,
+    '<h2>Qualified Person (QP) Cryptographic Audit Receipt</h2>',
+    `<p><strong>Authorized Decision:</strong> <code>${escapeHtml(input.decision)}</code></p>`,
+    `<p><strong>Qualified Person:</strong> ${escapeHtml(input.qpDisplayName)} (<code>${escapeHtml(input.qpAccountId)}</code>)</p>`,
+    `<p><strong>Timestamp (UTC):</strong> <code>${escapeHtml(input.timestampIso)}</code></p>`,
+    `<p><strong>Rationale:</strong> ${escapeHtml(input.rationale)}</p>`,
+    `<p><strong>SHA-256 Record Hash:</strong> <code>${escapeHtml(input.recordHash)}</code><br/><strong>Previous Chain Hash:</strong> <code>${escapeHtml(input.prevHash)}</code></p>`,
+  ].join('');
+}
+
+export async function createOrUpdateConfluenceCertificatePage(
+  input: PublishCertificateInput,
+): Promise<{ ok: true; pageId: string; title: string; url: string | null } | { ok: false; error: string }> {
+  try {
+    let spaceId: string | null = null;
+    if (input.sopPageId && !input.sopPageId.startsWith('sop-local-')) {
+      const sopRes = await api
+        .asUser()
+        .requestConfluence(route`/wiki/api/v2/pages/${input.sopPageId}`);
+      if (sopRes.ok) {
+        const sopJson = (await sopRes.json()) as { spaceId?: string };
+        spaceId = sopJson.spaceId ?? null;
+      }
+    }
+    if (!spaceId) {
+      const spacesRes = await api
+        .asUser()
+        .requestConfluence(route`/wiki/api/v2/spaces?type=global&status=current&limit=10`);
+      if (!spacesRes.ok) {
+        return {
+          ok: false,
+          error: `Confluence is unavailable (${spacesRes.status}). Ensure ShelfLife is installed on Confluence and you have space write access.`,
+        };
+      }
+      const spacesData = (await spacesRes.json()) as ConfluenceSpacesResponse;
+      spaceId = spacesData.results?.[0]?.id ?? null;
+    }
+    if (!spaceId) {
+      return { ok: false, error: 'No accessible Confluence space found to publish the audit certificate.' };
+    }
+
+    const title = `ShelfLife GDP Audit Certificate — ${input.batchCode}`;
+    const bodyHtml = buildCertificateStorageHtml(input);
+
+    const existingRes = await api
+      .asUser()
+      .requestConfluence(route`/wiki/api/v2/pages?space-id=${spaceId}&title=${title}`);
+    let page: ConfluencePageResponse | null = null;
+
+    if (existingRes.ok) {
+      const existingData = (await existingRes.json()) as ConfluencePagesSearchResponse;
+      const found = existingData.results?.[0];
+      if (found) {
+        const nextVersion = (found.version?.number ?? 1) + 1;
+        const updateRes = await api
+          .asUser()
+          .requestConfluence(route`/wiki/api/v2/pages/${found.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id: found.id,
+              status: 'current',
+              title,
+              body: { representation: 'storage', value: bodyHtml },
+              version: { number: nextVersion, message: `Sealed ${input.decision} (${input.recordHash.slice(0, 12)})` },
+            }),
+          });
+        if (!updateRes.ok) {
+          return {
+            ok: false,
+            error: `Failed updating existing Confluence certificate (${updateRes.status}).`,
+          };
+        }
+        page = (await updateRes.json()) as ConfluencePageResponse;
+      }
+    }
+
+    if (!page) {
+      const createRes = await api.asUser().requestConfluence(route`/wiki/api/v2/pages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          spaceId,
+          status: 'current',
+          title,
+          body: { representation: 'storage', value: bodyHtml },
+        }),
+      });
+      if (!createRes.ok) {
+        return {
+          ok: false,
+          error: `Failed creating Confluence audit certificate (${createRes.status}).`,
+        };
+      }
+      page = (await createRes.json()) as ConfluencePageResponse;
+    }
+
+    const siteBase = await getSiteBaseUrl();
+    const webUi = page._links?.webui ?? null;
+    const url =
+      siteBase && webUi
+        ? `${siteBase.replace(/\/$/, '')}/wiki${webUi.startsWith('/') ? webUi : `/${webUi}`}`
+        : null;
+
+    if (input.jiraIssueKey && url) {
+      await Promise.allSettled([
+        api.asUser().requestJira(route`/rest/api/3/issue/${input.jiraIssueKey}/remotelink`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            globalId: `shelflife-cert-${input.batchCode}`,
+            application: { type: 'com.atlassian.confluence', name: 'Confluence Audit Certificate' },
+            relationship: 'documented by',
+            object: {
+              url,
+              title,
+              summary: `SHA-256 ${input.recordHash.slice(0, 16)}... (${input.decision})`,
+            },
+          }),
+        }),
+        addJiraComment(input.jiraIssueKey, [
+          `📜 SEALED CONFLUENCE AUDIT CERTIFICATE PUBLISHED: ${title}`,
+          `Confluence URL: ${url}`,
+          `SHA-256 Receipt: ${input.recordHash} | Authorized by ${input.qpDisplayName}`,
+        ]),
+      ]);
+    }
+
+    return { ok: true, pageId: page.id, title: page.title, url };
+  } catch (err: unknown) {
+    console.warn('Confluence certificate publish failed:', err);
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Confluence certificate publish failed.',
+    };
   }
 }

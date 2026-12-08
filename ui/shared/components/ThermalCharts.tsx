@@ -340,3 +340,56 @@ export function CorridorMapSvg({
     </svg>
   );
 }
+
+
+export function MathProofDrawer({ state }: { state: BatchThermalState }) {
+  return (
+    <details className="sl-banner" style={{ cursor: 'pointer' }}>
+      <summary style={{ fontWeight: 600 }}>
+        Show USP &lt;1079&gt; Arrhenius Math Proof (Zero-LLM Deterministic)
+      </summary>
+      <div className="sl-stack" style={{ gap: 8, marginTop: 8, cursor: 'default' }}>
+        <div className="sl-mono" style={{ color: 'var(--sl-text-subtle)' }}>
+          MKT = (ΔH / R) / -ln( Σ(t_i · exp(-ΔH / (R · T_i))) / Σt_i ) - 273.15 · ΔH = 83.14472 kJ/mol · R = 8.314472×10⁻³ kJ/(mol·K) · ΔH/R = 10,000 K
+        </div>
+        {state.legBreakdowns.length > 0 && (
+          <div className="sl-table-wrap">
+            <table className="sl-table">
+              <thead>
+                <tr>
+                  <th>Segment</th>
+                  <th>Location</th>
+                  <th>Duration</th>
+                  <th>Avg / Peak</th>
+                  <th>Kelvin</th>
+                  <th>Seg MKT</th>
+                  <th>Burn</th>
+                </tr>
+              </thead>
+              <tbody>
+                {state.legBreakdowns.map((leg) => (
+                  <tr key={leg.legNumber}>
+                    <td className="sl-mono">Leg {leg.legNumber}</td>
+                    <td>{leg.hubName}</td>
+                    <td className="sl-mono">{leg.durationMins}m</td>
+                    <td className="sl-mono">
+                      {leg.avgTempC}°C / {leg.peakTempC}°C
+                    </td>
+                    <td className="sl-mono">{(leg.legMktC + 273.15).toFixed(2)} K</td>
+                    <td className="sl-mono">{leg.legMktC.toFixed(2)}°C</td>
+                    <td className="sl-mono">-{leg.budgetBurnedPct.toFixed(2)}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="sl-mono">
+          Result: Cumulative MKT = <strong>{state.cumulativeMktC}°C</strong> (SOP limit{' '}
+          {state.sopMaxMktC}°C) · Burned = <strong>{state.budgetBurnedPct}%</strong> · Remaining ={' '}
+          <strong>{state.remainingBudgetPct}%</strong>
+        </div>
+      </div>
+    </details>
+  );
+}

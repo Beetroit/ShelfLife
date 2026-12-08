@@ -20,8 +20,16 @@ import {
 } from '../services/authz';
 import { seedDemoCrisisWorld } from '../services/demo-seeder';
 import { recordSignedDisposition } from '../services/disposition-service';
+import {
+  createOrUpdateConfluenceCertificatePage,
+  readConfluenceSopPage,
+} from '../services/jira-confluence';
 import { evaluateReleaseGate, evaluateReleaseGateFromData } from '../services/release-gate';
-import { buildSopGovernanceSnapshot, readConfluenceSopProperty } from '../services/sop-sync';
+import {
+  applySopCeilingOverrideToSnapshot,
+  buildSopGovernanceSnapshot,
+  readConfluenceSopProperty,
+} from '../services/sop-sync';
 import {
   getConnectedStakeholders,
   syncBatchesAndDepotsToTwg,
@@ -364,23 +372,103 @@ uiResolver.define('signDisposition', async (req) => {
   return result;
 });
 
+uiResolver.define('publishReleaseCertificate', async (req) => {
+  const ctx = (req.context ?? {}) as ResolverContext;
+  const payload = (req.payload ?? {}) as { batchCode?: string };
+  const target = payload.batchCode?.trim() || ctx.extension?.issue?.key?.trim();
+  if (!target) {
+    return { ok: false, error: 'Missing batchCode or Jira issue context.' };
+  }
+  const bundle = await getBatchBundleByCodeOrIssue(target);
+  if (!bundle) {
+    return { ok: false, error: `Batch "${target}" not found.` };
+  }
+  await assertIssueAccess(bundle.batch.jiraIssueKey, 'EDIT_ISSUES');
+
+  const latestDisp = bundle.dispositions[bundle.dispositions.length - 1];
+  if (!latestDisp) {
+    return {
+      ok: false,
+      error: 'Sign a Qualified Person (QP) disposition first before publishing a sealed Confluence certificate.',
+    };
+  }
+
+  const profile = getDrugProfile(bundle.batch.drugClass);
+  const thermalState = calculateBatchThermalState(
+    bundle.batch.batchCode,
+    profile,
+    bundle.legs,
+    bundle.events,
+  );
+  const sopTitle =
+    (await getSettings(['sop_page_title'])).sop_page_title ??
+    `${profile.sopCode}: ${profile.displayName}`;
+
+  return createOrUpdateConfluenceCertificatePage({
+    batchCode: bundle.batch.batchCode,
+    productName: bundle.batch.productName,
+    doses: bundle.batch.doses,
+    valueUsd: bundle.batch.valueUsd,
+    originHub: bundle.batch.originHub,
+    destHub: bundle.batch.destHub,
+    jiraIssueKey: bundle.batch.jiraIssueKey,
+    sopPageId: bundle.batch.sopPageId,
+    sopTitle,
+    sopCitation: latestDisp.sopCitation,
+    cumulativeMktC: thermalState.cumulativeMktC,
+    sopMaxMktC: thermalState.sopMaxMktC,
+    remainingBudgetPct: thermalState.remainingBudgetPct,
+    riskLevel: thermalState.riskLevel,
+    legRows: thermalState.legBreakdowns,
+    decision: latestDisp.decision,
+    qpDisplayName: latestDisp.qpDisplayName,
+    qpAccountId: latestDisp.qpAccountId,
+    rationale: latestDisp.rationale,
+    prevHash: latestDisp.prevHash,
+    recordHash: latestDisp.recordHash,
+    timestampIso: latestDisp.timestampIso,
+  });
+});
+
 uiResolver.define('getConfluenceBylineState', async (req) => {
   const ctx = (req.context ?? {}) as ResolverContext;
   const pageId = ctx.extension?.content?.id?.trim();
 
-  const localSnapshot = await buildSopGovernanceSnapshot(pageId);
+  const [sopDetails, propertySnapshot] = await Promise.all([
+    pageId ? readConfluenceSopPage(pageId, Boolean(ctx.accountId)) : Promise.resolve(null),
+    pageId ? readConfluenceSopProperty(pageId, Boolean(ctx.accountId)) : Promise.resolve(null),
+  ]);
+  const liveMaxMktC = sopDetails?.parsedMaxMktC ?? null;
+
+  const localSnapshot = await buildSopGovernanceSnapshot(pageId, liveMaxMktC);
   if (localSnapshot.totalBatches > 0) {
-    return { ok: true, ...localSnapshot };
+    return {
+      ok: true,
+      ...localSnapshot,
+      liveSopTitle: sopDetails?.title ?? null,
+      liveSopVersion: sopDetails?.versionNumber ?? null,
+    };
   }
 
-  if (pageId) {
-    const propertySnapshot = await readConfluenceSopProperty(pageId, Boolean(ctx.accountId));
-    if (propertySnapshot) {
-      return { ok: true, ...propertySnapshot };
-    }
+  if (propertySnapshot) {
+    const adjusted =
+      liveMaxMktC !== null
+        ? applySopCeilingOverrideToSnapshot(propertySnapshot, liveMaxMktC)
+        : propertySnapshot;
+    return {
+      ok: true,
+      ...adjusted,
+      liveSopTitle: sopDetails?.title ?? null,
+      liveSopVersion: sopDetails?.versionNumber ?? null,
+    };
   }
 
-  return { ok: true, ...localSnapshot };
+  return {
+    ok: true,
+    ...localSnapshot,
+    liveSopTitle: sopDetails?.title ?? null,
+    liveSopVersion: sopDetails?.versionNumber ?? null,
+  };
 });
 
 export const resolver = uiResolver.getDefinitions();
