@@ -5,7 +5,7 @@ import { calculateBatchThermalState, getDrugProfile } from '../core/thermodynami
 import type { DispositionDecision, LedgerDispositionRecord } from '../core/types';
 import {
   getBatchBundleByCodeOrIssue,
-  getLatestDispositionHash,
+  getLatestDispositionTip,
   insertDisposition,
   updateBatchStatusAndIssue,
 } from '../db/repository';
@@ -46,7 +46,7 @@ async function resolveCallerDisplayName(accountId: string): Promise<string> {
 
 function isDuplicatePrevHashError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  return /duplicate|uq_disp_prev_hash|ER_DUP_ENTRY|UNIQUE constraint/i.test(msg);
+  return /duplicate|uq_disp_prev_hash|uq_disp_chain_seq|ER_DUP_ENTRY|UNIQUE constraint/i.test(msg);
 }
 
 /**
@@ -96,7 +96,9 @@ export async function recordSignedDisposition(
 
   const maxAttempts = 3;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    prevHash = (await getLatestDispositionHash()) ?? GENESIS_HASH;
+    const tip = await getLatestDispositionTip();
+    prevHash = tip?.recordHash ?? GENESIS_HASH;
+    const chainSeq = tip?.nextChainSeq ?? 1;
     timestampIso = new Date().toISOString();
     recordHash = createDispositionHash({
       prevHash,
@@ -114,7 +116,7 @@ export async function recordSignedDisposition(
     });
 
     const candidate: LedgerDispositionRecord = {
-      id: `disp-${randomUUID()}`,
+      id: `disp-${Date.now().toString(36)}-${randomUUID().slice(0, 12)}`,
       batchId: bundle.batch.id,
       decision: input.decision,
       mktC: thermalState.cumulativeMktC,
@@ -128,6 +130,7 @@ export async function recordSignedDisposition(
       prevHash,
       recordHash,
       timestampIso,
+      chainSeq,
     };
 
     try {

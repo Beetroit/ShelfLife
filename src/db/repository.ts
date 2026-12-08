@@ -1,4 +1,5 @@
 import { sql, type UpdateQueryResponse } from '@forge/sql';
+import { orderDispositionsByChain } from '../core/ledger';
 import type {
   ColdDepot,
   DispositionDecision,
@@ -79,6 +80,7 @@ export interface DispositionRow {
   prev_hash: string;
   record_hash: string;
   signed_at: string;
+  chain_seq?: number | null;
 }
 
 interface AppSettingRow {
@@ -183,6 +185,7 @@ function mapDispositionRow(row: DispositionRow): LedgerDispositionRecord {
     prevHash: row.prev_hash,
     recordHash: row.record_hash,
     timestampIso: row.signed_at,
+    chainSeq: row.chain_seq != null ? Number(row.chain_seq) : undefined,
   };
 }
 
@@ -451,8 +454,8 @@ export async function insertDisposition(record: LedgerDispositionRecord): Promis
       `INSERT INTO dispositions (
          id, batch_id, decision, mkt_c, remaining_budget_pct,
          qp_account_id, qp_display_name, rationale, sop_citation,
-         sop_page_id, sop_page_version, prev_hash, record_hash, signed_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         sop_page_id, sop_page_version, prev_hash, record_hash, signed_at, chain_seq
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bindParams(
       record.id,
@@ -469,6 +472,7 @@ export async function insertDisposition(record: LedgerDispositionRecord): Promis
       record.prevHash,
       record.recordHash,
       record.timestampIso,
+      record.chainSeq ?? null,
     )
     .execute();
 }
@@ -486,22 +490,38 @@ export async function listAllDispositionsChronological(): Promise<LedgerDisposit
   const rows = await fetchAllPaginated<DispositionRow>(async (limitOffset) => {
     const res = await sql
       .prepare<DispositionRow>(
-        `SELECT * FROM dispositions ORDER BY signed_at ASC, id ASC ${limitOffset}`,
+        `SELECT * FROM dispositions ORDER BY COALESCE(chain_seq, 0) ASC, signed_at ASC, id ASC ${limitOffset}`,
       )
       .execute();
     return res.rows;
   });
-  return rows.map(mapDispositionRow);
+  return orderDispositionsByChain(rows.map(mapDispositionRow));
 }
 
 export async function getLatestDispositionHash(): Promise<string | null> {
-  await ensureDatabaseReady();
-  const res = await sql
-    .prepare<Pick<DispositionRow, 'record_hash'>>(
-      'SELECT record_hash FROM dispositions ORDER BY signed_at DESC, id DESC LIMIT 1',
-    )
-    .execute();
-  return res.rows[0]?.record_hash ?? null;
+  const tip = await getLatestDispositionTip();
+  return tip?.recordHash ?? null;
+}
+
+export async function getLatestDispositionTip(): Promise<{
+  recordHash: string;
+  nextChainSeq: number;
+} | null> {
+  const ordered = await listAllDispositionsChronological();
+  if (ordered.length === 0) {
+    return null;
+  }
+  const latest = ordered[ordered.length - 1];
+  let maxSeq = ordered.length;
+  for (const rec of ordered) {
+    if (typeof rec.chainSeq === 'number' && rec.chainSeq > maxSeq) {
+      maxSeq = rec.chainSeq;
+    }
+  }
+  return {
+    recordHash: latest.recordHash,
+    nextChainSeq: maxSeq + 1,
+  };
 }
 
 /**
@@ -530,7 +550,7 @@ export async function listAllBatchBundles(): Promise<BatchBundle[]> {
     fetchAllPaginated<DispositionRow>(async (limitOffset) => {
       const res = await sql
         .prepare<DispositionRow>(
-          `SELECT * FROM dispositions ORDER BY signed_at ASC, id ASC ${limitOffset}`,
+          `SELECT * FROM dispositions ORDER BY COALESCE(chain_seq, 0) ASC, signed_at ASC, id ASC ${limitOffset}`,
         )
         .execute();
       return res.rows;
@@ -551,11 +571,12 @@ export async function listAllBatchBundles(): Promise<BatchBundle[]> {
     eventsByBatch.set(row.batch_id, list);
   }
 
+  const orderedDispositions = orderDispositionsByChain(dispositionRows.map(mapDispositionRow));
   const dispositionsByBatch = new Map<string, LedgerDispositionRecord[]>();
-  for (const row of dispositionRows) {
-    const list = dispositionsByBatch.get(row.batch_id) ?? [];
-    list.push(mapDispositionRow(row));
-    dispositionsByBatch.set(row.batch_id, list);
+  for (const rec of orderedDispositions) {
+    const list = dispositionsByBatch.get(rec.batchId) ?? [];
+    list.push(rec);
+    dispositionsByBatch.set(rec.batchId, list);
   }
 
   return batchesRes.rows.map((row) => ({
@@ -602,7 +623,7 @@ export async function getBatchBundleByCodeOrIssue(
     fetchAllPaginated<DispositionRow>(async (limitOffset) => {
       const res = await sql
         .prepare<DispositionRow>(
-          `SELECT * FROM dispositions WHERE batch_id = ? ORDER BY signed_at ASC, id ASC ${limitOffset}`,
+          `SELECT * FROM dispositions WHERE batch_id = ? ORDER BY COALESCE(chain_seq, 0) ASC, signed_at ASC, id ASC ${limitOffset}`,
         )
         .bindParams(batchRow.id)
         .execute();

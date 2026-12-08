@@ -73,6 +73,7 @@ vi.mock('../db/repository', () => ({
   ]),
   listAllDispositionsChronological: vi.fn(async () => []),
   getLatestDispositionHash: vi.fn(async () => null),
+  getLatestDispositionTip: vi.fn(async () => null),
   insertDisposition: vi.fn(async () => undefined),
   updateBatchStatusAndIssue: vi.fn(async () => undefined),
   getSetting: vi.fn(async () => null),

@@ -31,6 +31,62 @@ export function createDispositionHash(payload: DispositionHashPayload): string {
 }
 
 /**
+ * Reconstructs canonical hash-chain order by walking prevHash -> recordHash links from GENESIS_HASH.
+ * Prevents millisecond timestamp / non-monotonic ID ties from falsely breaking verification.
+ */
+export function orderDispositionsByChain(
+  records: readonly LedgerDispositionRecord[],
+): LedgerDispositionRecord[] {
+  if (records.length <= 1) {
+    return [...records];
+  }
+
+  const byPrev = new Map<string, LedgerDispositionRecord[]>();
+  for (const rec of records) {
+    const bucket = byPrev.get(rec.prevHash) ?? [];
+    bucket.push(rec);
+    byPrev.set(rec.prevHash, bucket);
+  }
+  for (const bucket of byPrev.values()) {
+    bucket.sort(
+      (a, b) =>
+        (a.chainSeq ?? Number.MAX_SAFE_INTEGER) - (b.chainSeq ?? Number.MAX_SAFE_INTEGER) ||
+        a.timestampIso.localeCompare(b.timestampIso) ||
+        a.id.localeCompare(b.id),
+    );
+  }
+
+  const ordered: LedgerDispositionRecord[] = [];
+  const visited = new Set<string>();
+  let cursor = GENESIS_HASH;
+
+  while (ordered.length < records.length) {
+    const candidates = byPrev.get(cursor);
+    const next = candidates?.find((item) => !visited.has(item.id));
+    if (!next) {
+      break;
+    }
+    ordered.push(next);
+    visited.add(next.id);
+    cursor = next.recordHash;
+  }
+
+  if (ordered.length < records.length) {
+    const remaining = records
+      .filter((r) => !visited.has(r.id))
+      .sort(
+        (a, b) =>
+          (a.chainSeq ?? Number.MAX_SAFE_INTEGER) - (b.chainSeq ?? Number.MAX_SAFE_INTEGER) ||
+          a.timestampIso.localeCompare(b.timestampIso) ||
+          a.id.localeCompare(b.id),
+      );
+    ordered.push(...remaining);
+  }
+
+  return ordered;
+}
+
+/**
  * Verifies sequential prevHash linkage and SHA-256 recordHash integrity across an ordered disposition ledger.
  */
 export function verifyLedgerChain(

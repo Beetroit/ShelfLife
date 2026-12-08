@@ -1,13 +1,15 @@
 import api, { route } from '@forge/api';
 
 interface JiraProjectSearchResponse {
-  values?: Array<{ id: string; key: string; name: string }>;
+  values?: Array<{ id: string; key: string; name: string; projectTypeKey?: string; archived?: boolean }>;
 }
 
 interface JiraProjectDirectItem {
   id: string;
   key: string;
   name: string;
+  projectTypeKey?: string;
+  archived?: boolean;
 }
 
 interface JiraCreateMetaIssueTypesResponse {
@@ -71,22 +73,31 @@ export async function getSiteBaseUrl(): Promise<string | null> {
   }
 }
 
+function pickBestJiraProject(
+  projects: readonly JiraProjectDirectItem[],
+): string | null {
+  const active = projects.filter((p) => !p.archived);
+  const pool = active.length > 0 ? active : projects;
+  const preferred =
+    pool.find((p) => p.key.toUpperCase() === 'COLD') ??
+    pool.find((p) => p.projectTypeKey === 'software' || p.projectTypeKey === 'business') ??
+    pool[0];
+  return preferred?.key ?? null;
+}
+
 export async function detectJiraProjectKey(): Promise<string | null> {
-  const searchRes = await api.asApp().requestJira(route`/rest/api/3/project/search?maxResults=15`);
+  const searchRes = await api.asApp().requestJira(route`/rest/api/3/project/search?maxResults=25`);
   if (searchRes.ok) {
     const data = (await searchRes.json()) as JiraProjectSearchResponse;
-    const projects = data.values ?? [];
-    const preferred = projects.find((p) => p.key.toUpperCase() === 'COLD');
-    if (preferred) return preferred.key;
-    if (projects[0]) return projects[0].key;
+    const key = pickBestJiraProject(data.values ?? []);
+    if (key) return key;
   }
 
   const listRes = await api.asApp().requestJira(route`/rest/api/3/project`);
   if (listRes.ok) {
     const projects = (await listRes.json()) as JiraProjectDirectItem[];
-    const preferred = projects.find((p) => p.key.toUpperCase() === 'COLD');
-    if (preferred) return preferred.key;
-    if (projects[0]) return projects[0].key;
+    const key = pickBestJiraProject(projects);
+    if (key) return key;
   }
 
   return null;
@@ -270,12 +281,20 @@ function buildSopStorageHtml(): string {
 
 export async function ensureConfluenceSopPage(): Promise<ConfluenceSopDetails | null> {
   try {
-    const spacesRes = await api.asApp().requestConfluence(route`/wiki/api/v2/spaces?limit=10`);
+    let spacesRes = await api
+      .asApp()
+      .requestConfluence(route`/wiki/api/v2/spaces?type=global&status=current&limit=15`);
     if (!spacesRes.ok) {
       console.warn('Confluence unavailable or unauthorized:', spacesRes.status);
       return null;
     }
-    const spacesData = (await spacesRes.json()) as ConfluenceSpacesResponse;
+    let spacesData = (await spacesRes.json()) as ConfluenceSpacesResponse;
+    if (!spacesData.results?.length) {
+      spacesRes = await api.asApp().requestConfluence(route`/wiki/api/v2/spaces?status=current&limit=15`);
+      if (spacesRes.ok) {
+        spacesData = (await spacesRes.json()) as ConfluenceSpacesResponse;
+      }
+    }
     const space = spacesData.results?.[0];
     if (!space) return null;
 

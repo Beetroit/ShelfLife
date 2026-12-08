@@ -1,3 +1,4 @@
+import type { types } from '@forge/teamwork-graph';
 import { calculateBatchThermalState, getDrugProfile } from '../core/thermodynamics';
 import {
   getSetting,
@@ -9,33 +10,50 @@ import { syncBatchesAndDepotsToTwg } from '../services/teamwork-graph';
 
 interface ConnectorEventPayload {
   connectionId?: string;
+  action?: string;
   eventType?: string;
+  configProperties?: Record<string, unknown>;
   formValues?: Record<string, unknown>;
 }
 
 export async function handleConnectorValidateConnection(
   payload: ConnectorEventPayload,
-): Promise<{ success: boolean; errorMessage?: string }> {
-  void payload;
-  return { success: true };
+): Promise<types.ValidateConnectionResponse> {
+  const props = payload.configProperties ?? payload.formValues ?? {};
+  const corridorLabel = typeof props.corridorLabel === 'string' ? props.corridorLabel.trim() : '';
+  if (corridorLabel.length > 128) {
+    return {
+      success: false,
+      reasonCode: 'INVALID_CONFIGURATION',
+      message: 'Primary Cold-Chain Corridor label must be 128 characters or fewer.',
+    };
+  }
+  return {
+    success: true,
+    message: 'ShelfLife Teamwork Graph connector validated.',
+  };
 }
 
 export async function handleConnectorOnConnectionChange(
   payload: ConnectorEventPayload,
 ): Promise<void> {
-  const connectionId = payload.connectionId;
-  const eventType = (payload.eventType ?? '').toUpperCase();
+  const connectionId = payload.connectionId?.trim();
+  const action = (payload.action ?? payload.eventType ?? '').trim().toUpperCase();
 
   if (!connectionId) {
     return;
   }
 
-  if (eventType === 'DELETED' || eventType === 'DISCONNECTED') {
+  if (action === 'DELETED' || action === 'DISCONNECTED' || action === 'UNINSTALLED') {
     await setSetting('twg_connection_id', '');
     return;
   }
 
   await setSetting('twg_connection_id', connectionId);
+  const props = payload.configProperties ?? payload.formValues;
+  if (props && typeof props.corridorLabel === 'string' && props.corridorLabel.trim()) {
+    await setSetting('twg_corridor_label', props.corridorLabel.trim().slice(0, 128));
+  }
 
   const [bundles, depots, siteBaseUrl] = await Promise.all([
     listAllBatchBundles(),

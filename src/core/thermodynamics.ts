@@ -221,7 +221,12 @@ export function calculateBatchThermalState(
   profile: DrugStabilityProfile,
   legs: readonly TransitLegInput[],
   events: readonly TelemetryReadingInput[],
+  sopMaxMktCOverride?: number,
 ): BatchThermalState {
+  const effectiveSopMaxMktC =
+    sopMaxMktCOverride !== undefined && Number.isFinite(sopMaxMktCOverride)
+      ? sopMaxMktCOverride
+      : profile.sopMaxMktC;
   const sortedLegs = [...legs].sort((a, b) => a.legNumber - b.legNumber);
   const allSegments: TemperatureSegment[] = [];
   const legBreakdowns: LegThermalBreakdown[] = [];
@@ -272,45 +277,30 @@ export function calculateBatchThermalState(
   }
 
   const sortedEvents = [...events].sort((a, b) =>
-    a.recordedAtIso.localeCompare(b.recordedAtIso),
+    a.recordedAtIso.localeCompare(b.recordedAtIso) || a.id.localeCompare(b.id),
   );
-  const eventSegments: TemperatureSegment[] = [];
-  let eventBurn = 0;
+  const baseEventLegNumber = sortedLegs[sortedLegs.length - 1]?.legNumber ?? 0;
 
-  for (const ev of sortedEvents) {
+  for (let idx = 0; idx < sortedEvents.length; idx += 1) {
+    const ev = sortedEvents[idx];
     const duration = ev.durationMins > 0 ? ev.durationMins : 15;
     const seg: TemperatureSegment = { tempC: ev.tempC, durationMins: duration };
     allSegments.push(seg);
-    eventSegments.push(seg);
     if (profile.freezeDamageBelowC !== null && ev.tempC < profile.freezeDamageBelowC) {
       freezeDamaged = true;
     }
-    eventBurn += calculateSegmentBurnPct(ev.tempC, duration, profile);
-  }
-
-  if (sortedEvents.length > 0) {
-    cumulativeBurn = Math.min(100, cumulativeBurn + eventBurn);
-    const eventMkt = calculateArrheniusMktC(eventSegments, profile.activationEnergyKjMol);
-    const eventDuration = sortedEvents.reduce((sum, ev) => sum + (ev.durationMins > 0 ? ev.durationMins : 15), 0);
-    let peakEventTemp = sortedEvents[0].tempC;
-    for (let i = 1; i < sortedEvents.length; i += 1) {
-      if (sortedEvents[i].tempC > peakEventTemp) {
-        peakEventTemp = sortedEvents[i].tempC;
-      }
-    }
-    const avgEventTemp =
-      sortedEvents.reduce((sum, ev) => sum + ev.tempC, 0) / sortedEvents.length;
-    const latestEvent = sortedEvents[sortedEvents.length - 1];
+    const singleBurn = calculateSegmentBurnPct(ev.tempC, duration, profile);
+    cumulativeBurn = Math.min(100, cumulativeBurn + singleBurn);
 
     legBreakdowns.push({
-      legNumber: (sortedLegs[sortedLegs.length - 1]?.legNumber ?? 0) + 1,
-      hubName: latestEvent.location || 'Live Telemetry Excursion',
-      carrier: latestEvent.sensorId,
-      durationMins: eventDuration,
-      avgTempC: Number(avgEventTemp.toFixed(2)),
-      peakTempC: peakEventTemp,
-      legMktC: eventMkt,
-      budgetBurnedPct: Number(eventBurn.toFixed(2)),
+      legNumber: baseEventLegNumber + idx + 1,
+      hubName: ev.location || 'Live Telemetry Reading',
+      carrier: ev.sensorId,
+      durationMins: duration,
+      avgTempC: Number(ev.tempC.toFixed(2)),
+      peakTempC: ev.tempC,
+      legMktC: Number(ev.tempC.toFixed(4)),
+      budgetBurnedPct: Number(singleBurn.toFixed(2)),
       cumulativeBudgetAfterPct: Number(Math.max(0, 100 - cumulativeBurn).toFixed(2)),
     });
   }
@@ -336,7 +326,7 @@ export function calculateBatchThermalState(
   const latestBurnPct = latestLeg ? latestLeg.budgetBurnedPct : 0;
 
   const cumulativeBreached =
-    freezeDamaged || remainingBudgetPct <= 0 || cumulativeMktC > profile.sopMaxMktC;
+    freezeDamaged || remainingBudgetPct <= 0 || cumulativeMktC > effectiveSopMaxMktC;
 
   // "Isolated AI Trap": the most recent leg/event on its own burned < 50% of total allowance,
   // yet cumulative multi-leg history puts the batch into CRITICAL or BREACHED state.
@@ -355,7 +345,7 @@ export function calculateBatchThermalState(
     batchCode,
     drugClass: profile.drugClass,
     cumulativeMktC,
-    sopMaxMktC: profile.sopMaxMktC,
+    sopMaxMktC: effectiveSopMaxMktC,
     safeMinC: profile.safeMinC,
     safeMaxC: profile.safeMaxC,
     latestTempC,

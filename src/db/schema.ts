@@ -116,4 +116,12 @@ export const SCHEMA_MIGRATIONS: readonly MigrationDefinition[] = [
     name: 'v010_idx_batches_created',
     statement: `CREATE INDEX idx_batches_created ON batches (created_at)`,
   },
+  {
+    name: 'v011_add_dispositions_chain_seq',
+    statement: `ALTER TABLE dispositions ADD COLUMN chain_seq BIGINT NULL`,
+  },
+  {
+    name: 'v012_add_dispositions_chain_seq_unique',
+    statement: `CREATE UNIQUE INDEX uq_disp_chain_seq ON dispositions (chain_seq)`,
+  },
 ];

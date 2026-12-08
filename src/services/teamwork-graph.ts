@@ -1,8 +1,9 @@
-import api, { route } from '@forge/api';
+import api, { getAppContext, route } from '@forge/api';
 import { graph, types } from '@forge/teamwork-graph';
-import { calculateBatchThermalState, getDrugProfile } from '../core/thermodynamics';
 import type { ColdDepot } from '../core/types';
+import { getDrugProfile } from '../core/thermodynamics';
 import { getSettings, type BatchRecord } from '../db/repository';
+import { parseCsvSet } from './authz';
 import { readConfluenceSopPage } from './jira-confluence';
 
 export interface StakeholderContext {
@@ -39,10 +40,12 @@ function buildBatchDocumentObject(
   riskLabel: string,
 ): types.DocumentObject {
   const nowIso = new Date().toISOString();
-  const base = (siteBaseUrl ?? 'https://shelflife.ckellz.dev').replace(/\/$/, '');
-  const targetUrl = batch.jiraIssueKey
-    ? `${base}/browse/${batch.jiraIssueKey}`
-    : `${base}/?batch=${encodeURIComponent(batch.batchCode)}`;
+  const portalBase = 'https://shelflife.ckellz.dev';
+  const siteBase = siteBaseUrl ? siteBaseUrl.replace(/\/$/, '') : null;
+  const targetUrl =
+    batch.jiraIssueKey && siteBase
+      ? `${siteBase}/browse/${batch.jiraIssueKey}`
+      : `${portalBase}/?batch=${encodeURIComponent(batch.batchCode)}`;
 
   return {
     schemaVersion: '1.0',
@@ -72,15 +75,15 @@ function buildDepotDocumentObject(
   depot: ColdDepot,
   siteBaseUrl: string | null,
 ): types.DocumentObject {
+  void siteBaseUrl;
   const nowIso = new Date().toISOString();
-  const base = (siteBaseUrl ?? 'https://shelflife.ckellz.dev').replace(/\/$/, '');
   return {
     schemaVersion: '1.0',
     id: `shelflife-depot-${depot.id}`,
     updateSequenceNumber: Date.now(),
     displayName: `Cold Depot: ${depot.name} (${depot.etaMins}m ETA)`,
     description: `${depot.region} · ${depot.tempBand} · ${depot.freePallets}/${depot.capacityPallets} pallets free`,
-    url: `${base}/#depot-${encodeURIComponent(depot.id)}`,
+    url: `https://shelflife.ckellz.dev/?depot=${encodeURIComponent(depot.id)}#arch`,
     createdAt: nowIso,
     lastUpdatedAt: nowIso,
     permissions: buildWorkspacePermissions(),
@@ -127,16 +130,30 @@ export async function syncBatchesAndDepotsToTwg(
     return 0;
   }
 
+  const BATCH_SIZE = 100;
+  let totalAccepted = 0;
   try {
-    const res = await graph.setObjects({ objects, connectionId });
-    if (!res.success) {
-      console.warn('TWG setObjects returned failure:', res.error);
-      return 0;
+    for (let i = 0; i < objects.length; i += BATCH_SIZE) {
+      const chunk = objects.slice(i, i + BATCH_SIZE);
+      const res = await graph.setObjects({ objects: chunk, connectionId });
+      const acceptedCount = res.results?.accepted?.length ?? (res.success ? chunk.length : 0);
+      const rejected = res.results?.rejected ?? [];
+      if (!res.success || rejected.length > 0) {
+        console.warn('TWG setObjects partial/full failure:', {
+          connectionId,
+          batchIndex: Math.floor(i / BATCH_SIZE),
+          acceptedCount,
+          rejectedCount: rejected.length,
+          rejected,
+          error: res.error,
+        });
+      }
+      totalAccepted += acceptedCount;
     }
-    return res.results?.accepted?.length ?? objects.length;
+    return totalAccepted;
   } catch (err: unknown) {
     console.warn('TWG setObjects error:', err);
-    return 0;
+    return totalAccepted;
   }
 }
 
@@ -176,10 +193,12 @@ async function runWithRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T
 }
 
 interface TwgPageOwnersPayload {
+  errors?: Array<{ message?: string }>;
   data?: {
     confluencePageOwners?: {
       edges?: Array<{
         node?: {
+          id?: string;
           name?: string;
           accountId?: string;
         } | null;
@@ -189,7 +208,16 @@ interface TwgPageOwnersPayload {
 }
 
 interface TwgUserTeamsPayload {
+  errors?: Array<{ message?: string }>;
   data?: {
+    atlassianUserInTeams?: {
+      edges?: Array<{
+        node?: {
+          id?: string;
+          displayName?: string;
+        } | null;
+      } | null>;
+    } | null;
     teamworkGraph?: {
       userTeams?: {
         edges?: Array<{
@@ -200,6 +228,24 @@ interface TwgUserTeamsPayload {
       } | null;
     } | null;
   };
+}
+
+function getSafeCloudId(): string | null {
+  try {
+    const ctx = getAppContext();
+    return ctx.installation?.contexts?.[0]?.cloudId?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function toConfluencePageAri(pageId: string, cloudId: string | null): string {
+  if (pageId.startsWith('ari:')) return pageId;
+  return cloudId ? `ari:cloud:confluence:${cloudId}:page/${pageId}` : pageId;
+}
+
+function toUserAri(accountId: string): string {
+  return accountId.startsWith('ari:') ? accountId : `ari:cloud:identity::user/${accountId}`;
 }
 
 /**
@@ -213,8 +259,14 @@ export async function getConnectedStakeholders(params: {
   useAsUser?: boolean;
 }): Promise<StakeholderContext> {
   const profile = getDrugProfile(params.drugClass);
-  const settings = await getSettings(['sop_page_id', 'sop_owner_account_id', 'sop_page_title']);
+  const settings = await getSettings([
+    'sop_page_id',
+    'sop_owner_account_id',
+    'sop_page_title',
+    'qp_account_ids',
+  ]);
   const sopPageId = params.sopPageId ?? settings.sop_page_id;
+  const cloudId = getSafeCloudId();
 
   let sopOwnerName = 'QA Stability Lead (Unassigned)';
   let sopOwnerAccountId: string | null = settings.sop_owner_account_id;
@@ -229,22 +281,30 @@ export async function getConnectedStakeholders(params: {
     params.useAsUser && sopPageId && !sopPageId.startsWith('sop-local-')
       ? runWithRetry(async () => {
           const query = `query shelflife_getConfluencePageOwners($id: ID!) {
-            confluencePageOwners(id: $id) {
+            confluencePageOwners(id: $id, first: 10) {
               edges {
                 node {
-                  accountId
-                  name
+                  ... on AtlassianUser {
+                    id
+                    accountId
+                    name
+                  }
                 }
               }
             }
           }`;
+          const pageAri = toConfluencePageAri(sopPageId, cloudId);
           const r = await api
             .asUser()
-            .requestTeamworkGraph(query, { id: sopPageId }, 'shelflife_getConfluencePageOwners');
+            .requestTeamworkGraph(query, { id: pageAri }, 'shelflife_getConfluencePageOwners');
           if (!r.ok) {
             throw new Error(`TWG owners query failed: ${r.status}`);
           }
-          return (await r.json()) as TwgPageOwnersPayload;
+          const payload = (await r.json()) as TwgPageOwnersPayload;
+          if (payload.errors?.length) {
+            throw new Error(payload.errors.map((e) => e.message ?? 'GraphQL error').join('; '));
+          }
+          return payload;
         }).catch((err: unknown) => {
           console.warn('TWG page owners query fell back to REST:', err);
           return null;
@@ -286,11 +346,12 @@ export async function getConnectedStakeholders(params: {
   if (params.useAsUser && sopOwnerAccountId) {
     try {
       const teamsRes = await runWithRetry(async () => {
-        const query = `query shelflife_getUserTeams($accountId: ID!) {
-          teamworkGraph {
-            userTeams(id: $accountId) {
-              edges {
-                node {
+        const query = `query shelflife_getUserTeams($userId: ID!) {
+          atlassianUserInTeams(userId: $userId, first: 20) {
+            edges {
+              node {
+                ... on AtlassianTeam {
+                  id
                   displayName
                 }
               }
@@ -301,14 +362,22 @@ export async function getConnectedStakeholders(params: {
           .asUser()
           .requestTeamworkGraph(
             query,
-            { accountId: sopOwnerAccountId },
+            { userId: toUserAri(sopOwnerAccountId!) },
             'shelflife_getUserTeams',
           );
         if (!r.ok) throw new Error(`TWG userTeams failed: ${r.status}`);
-        return (await r.json()) as TwgUserTeamsPayload;
+        const payload = (await r.json()) as TwgUserTeamsPayload;
+        if (payload.errors?.length) {
+          throw new Error(payload.errors.map((e) => e.message ?? 'GraphQL error').join('; '));
+        }
+        return payload;
       });
 
-      const names = (teamsRes.data?.teamworkGraph?.userTeams?.edges ?? [])
+      const edges =
+        teamsRes.data?.atlassianUserInTeams?.edges ??
+        teamsRes.data?.teamworkGraph?.userTeams?.edges ??
+        [];
+      const names = edges
         .map((e) => e?.node?.displayName)
         .filter((n): n is string => Boolean(n));
       if (names.length > 0) {
@@ -318,6 +387,35 @@ export async function getConnectedStakeholders(params: {
     } catch {
       // REST fallback already populated default cold-chain teams
     }
+  }
+
+  const configuredQpIds = Array.from(parseCsvSet(settings.qp_account_ids)).slice(0, 5);
+  const resolvedQps: string[] = [];
+  if (configuredQpIds.length > 0) {
+    const jiraClient = params.useAsUser ? api.asUser() : api.asApp();
+    const lookups = await Promise.allSettled(
+      configuredQpIds.map(async (id) => {
+        if (id === sopOwnerAccountId && !sopOwnerName.startsWith('QA Stability Lead')) {
+          return `${sopOwnerName} (Qualified Person)`;
+        }
+        const uRes = await jiraClient.requestJira(route`/rest/api/3/user?accountId=${id}`);
+        if (uRes.ok) {
+          const uJson = (await uRes.json()) as { displayName?: string };
+          if (uJson.displayName) return `${uJson.displayName} (Qualified Person)`;
+        }
+        return `QP (${id.slice(0, 10)})`;
+      }),
+    );
+    for (const item of lookups) {
+      if (item.status === 'fulfilled') resolvedQps.push(item.value);
+    }
+  }
+  if (resolvedQps.length === 0) {
+    resolvedQps.push(
+      sopOwnerName.startsWith('QA Stability Lead')
+        ? 'QA Stability Lead (Pending QP Roster)'
+        : `${sopOwnerName} (Qualified Person)`,
+    );
   }
 
   return {
@@ -330,25 +428,8 @@ export async function getConnectedStakeholders(params: {
     sopVersion: sopPage?.versionNumber ?? 1,
     sopOwnerName,
     sopOwnerAccountId,
-    qualifiedPersons: [
-      sopOwnerName.startsWith('QA Stability Lead')
-        ? 'Dr. Amaka Okafor (Qualified Person)'
-        : `${sopOwnerName} (Qualified Person)`,
-      'Dr. Lukas Weber (EU GDP Lead QP)',
-    ],
+    qualifiedPersons: resolvedQps,
     depotTeams,
     twgSource,
-  };
-}
-
-export function buildBatchTwgSummary(batch: BatchRecord): {
-  summaryText: string;
-  riskLabel: string;
-} {
-  const profile = getDrugProfile(batch.drugClass);
-  const state = calculateBatchThermalState(batch.batchCode, profile, [], []);
-  return {
-    summaryText: `Batch ${batch.batchCode} (${batch.productName}), route ${batch.originHub} to ${batch.destHub}, ${batch.doses} doses ($${batch.valueUsd}), status ${batch.status}, SOP ${profile.sopCode} (${profile.sopSection}), max MKT ${state.sopMaxMktC}°C.`,
-    riskLabel: batch.status,
   };
 }

@@ -131,6 +131,7 @@ export interface DispositionHashPayload {
 export interface LedgerDispositionRecord extends DispositionHashPayload {
   id: string;
   recordHash: string;
+  chainSeq?: number;
 }
 
 export interface LedgerVerificationResult {

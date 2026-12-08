@@ -101,7 +101,7 @@ function buildDemoBatchSpecs(sopPageId: string, sopVersion: number): SeedBatchSp
         {
           legNumber: 1,
           hubName: 'Frankfurt Apron',
-          carrier: 'Lufthansa Cargo',
+          carrier: 'AeroCryo Freight',
           avgTempC: 10.4,
           peakTempC: 11.2,
           durationMins: 240,
@@ -111,7 +111,7 @@ function buildDemoBatchSpecs(sopPageId: string, sopVersion: number): SeedBatchSp
         {
           legNumber: 2,
           hubName: 'Air Transit FRA → LOS',
-          carrier: 'Lufthansa Cargo',
+          carrier: 'AeroCryo Freight',
           avgTempC: 4.5,
           peakTempC: 5.0,
           durationMins: 480,
@@ -140,7 +140,7 @@ function buildDemoBatchSpecs(sopPageId: string, sopVersion: number): SeedBatchSp
         {
           legNumber: 1,
           hubName: 'Zurich Cryo Vault',
-          carrier: 'Swiss WorldCargo',
+          carrier: 'Helvetia AirMed',
           avgTempC: -58.2,
           peakTempC: -57.0,
           durationMins: 110,
@@ -150,7 +150,7 @@ function buildDemoBatchSpecs(sopPageId: string, sopVersion: number): SeedBatchSp
         {
           legNumber: 2,
           hubName: 'Air Transit ZRH → NBO',
-          carrier: 'Swiss WorldCargo',
+          carrier: 'Helvetia AirMed',
           avgTempC: -71.0,
           peakTempC: -68.5,
           durationMins: 420,
@@ -179,7 +179,7 @@ function buildDemoBatchSpecs(sopPageId: string, sopVersion: number): SeedBatchSp
         {
           legNumber: 1,
           hubName: 'Mumbai Customs Bay',
-          carrier: 'Emirates SkyCargo',
+          carrier: 'Meridian BioCargo',
           avgTempC: 11.4,
           peakTempC: 12.8,
           durationMins: 320,
@@ -189,7 +189,7 @@ function buildDemoBatchSpecs(sopPageId: string, sopVersion: number): SeedBatchSp
         {
           legNumber: 2,
           hubName: 'Accra Receiving Dock',
-          carrier: 'Emirates SkyCargo',
+          carrier: 'Meridian BioCargo',
           avgTempC: 9.8,
           peakTempC: 10.9,
           durationMins: 210,
@@ -218,7 +218,7 @@ function buildDemoBatchSpecs(sopPageId: string, sopVersion: number): SeedBatchSp
         {
           legNumber: 1,
           hubName: 'Brussels BioHub',
-          carrier: 'DHL Medical Express',
+          carrier: 'Nordic Cold Express',
           avgTempC: 4.3,
           peakTempC: 5.4,
           durationMins: 300,
@@ -228,7 +228,7 @@ function buildDemoBatchSpecs(sopPageId: string, sopVersion: number): SeedBatchSp
         {
           legNumber: 2,
           hubName: 'Air Transit BRU → JNB',
-          carrier: 'DHL Medical Express',
+          carrier: 'Nordic Cold Express',
           avgTempC: 4.8,
           peakTempC: 6.1,
           durationMins: 540,
@@ -305,7 +305,7 @@ export async function seedDemoCrisisWorld(
         issueTypeName,
         summary: '[BREACHED] Batch VC-511 — Pediatric Vaccine (8,500 doses / $420K) BOM → ACC',
         descriptionParagraphs: [
-          'Batch VC-511 exceeded SOP-COLD-104 Section 4.2 cumulative MKT ceiling (> 8.0°C) with 0% thermal stability budget remaining.',
+          'Batch VC-511 exceeded SOP-COLD-511 Section 2.4 cumulative MKT ceiling (> 8.0°C) with 0% thermal stability budget remaining.',
           'Release Gate Status: BLOCKED. Any transition to Done/Released must be refused.',
         ],
         labels: ['shelflife', 'batch-vc-511', 'shelflife-release-blocked'],
