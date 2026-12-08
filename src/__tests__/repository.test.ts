@@ -38,9 +38,12 @@ vi.mock('@forge/sql', () => ({
 }));
 
 import { ensureDatabaseReady } from '../db/migrations';
+import { GENESIS_HASH } from '../core/ledger';
 import {
   getBatchBundleByCodeOrIssue,
+  getLatestDispositionTip,
   getSettings,
+  insertDisposition,
   setSettings,
 } from '../db/repository';
 
@@ -150,5 +153,59 @@ describe('repository & migrations optimizations', () => {
       'SELECT * FROM batches WHERE batch_code = ? OR jira_issue_key = ? LIMIT 1',
     );
     expect(batchLookup?.params).toEqual(['VX-904', 'VX-904']);
+  });
+
+  it('persists chainSeq on insertDisposition and resolves nextChainSeq in getLatestDispositionTip', async () => {
+    await insertDisposition({
+      id: 'disp-1',
+      batchId: 'batch-1',
+      decision: 'REROUTE',
+      mktC: 7.4,
+      remainingBudgetPct: 18,
+      qpAccountId: 'acct-1',
+      qpDisplayName: 'QP User',
+      rationale: 'Reroute to Lagos PharmaVault B',
+      sopCitation: 'SOP-COLD-104 Section 4.2',
+      sopPageId: '101',
+      sopPageVersion: 1,
+      prevHash: GENESIS_HASH,
+      recordHash: 'a'.repeat(64),
+      timestampIso: '2026-12-08T12:00:00.000Z',
+      chainSeq: 1,
+    });
+
+    const insertCall = executedQueries.find((q) => q.query.includes('INSERT INTO dispositions'));
+    expect(insertCall?.query).toContain('chain_seq');
+    expect(insertCall?.params[14]).toBe(1);
+
+    mockQueryHandler = (query) => {
+      if (query.includes('FROM dispositions')) {
+        return {
+          rows: [
+            {
+              id: 'disp-1',
+              batch_id: 'batch-1',
+              decision: 'REROUTE',
+              mkt_c: 7.4,
+              remaining_budget_pct: 18,
+              qp_account_id: 'acct-1',
+              qp_display_name: 'QP User',
+              rationale: 'Reroute',
+              sop_citation: 'SOP-COLD-104 Section 4.2',
+              sop_page_id: '101',
+              sop_page_version: 1,
+              prev_hash: GENESIS_HASH,
+              record_hash: 'a'.repeat(64),
+              signed_at: '2026-12-08T12:00:00.000Z',
+              chain_seq: 1,
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    };
+
+    const tip = await getLatestDispositionTip();
+    expect(tip).toEqual({ recordHash: 'a'.repeat(64), nextChainSeq: 2 });
   });
 });

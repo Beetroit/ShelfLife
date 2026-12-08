@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createDispositionHash,
   GENESIS_HASH,
+  orderDispositionsByChain,
   verifyLedgerChain,
 } from '../core/ledger';
 import type { DispositionDecision, LedgerDispositionRecord } from '../core/types';
@@ -168,5 +169,24 @@ describe('ledger: SHA-256 disposition hash chain', () => {
       rationale: '1|foo',
     });
     expect(r1.recordHash).not.toBe(r2.recordHash);
+  });
+
+  it('reconstructs valid chain order when millisecond timestamps collide and UUIDs sort inversely', () => {
+    const r1 = makeRecord('disp-zzzz-first', GENESIS_HASH, {
+      timestampIso: '2026-12-08T12:00:00.000Z',
+    });
+    const r2 = makeRecord('disp-0000-second', r1.recordHash, {
+      decision: 'QUARANTINE',
+      timestampIso: '2026-12-08T12:00:00.000Z',
+    });
+    // Out-of-order array (as SQL tie-break on id ASC would return)
+    const ordered = orderDispositionsByChain([r2, r1]);
+    expect(ordered.map((r) => r.id)).toEqual(['disp-zzzz-first', 'disp-0000-second']);
+    expect(verifyLedgerChain(ordered)).toEqual({
+      valid: true,
+      checkedCount: 2,
+      brokenIndex: null,
+      reason: null,
+    });
   });
 });

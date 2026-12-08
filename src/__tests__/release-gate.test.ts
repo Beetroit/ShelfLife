@@ -12,15 +12,17 @@ const mockGetBatchBundle = vi.fn(async (): Promise<BatchBundle | null> => null);
 const mockListDispositions = vi.fn(async (): Promise<LedgerDispositionRecord[]> => []);
 const mockInsertTelemetry = vi.fn(async () => ({ inserted: true }));
 const mockUpdateBatchStatus = vi.fn(async () => undefined);
+const mockGetSetting = vi.fn(async (_key: string): Promise<string | null> => null);
+const mockSetSetting = vi.fn(async (_key: string, _val: string) => undefined);
 
 vi.mock('../db/repository', () => ({
   getBatchBundleByCodeOrIssue: () => mockGetBatchBundle(),
   listAllDispositionsChronological: () => mockListDispositions(),
   insertTelemetryEventIdempotent: () => mockInsertTelemetry(),
   updateBatchStatusAndIssue: () => mockUpdateBatchStatus(),
-  getSetting: vi.fn(async () => null),
+  getSetting: (key: string) => mockGetSetting(key),
   getSettings: vi.fn(async () => ({})),
-  setSetting: vi.fn(async () => undefined),
+  setSetting: (key: string, val: string) => mockSetSetting(key, val),
   setSettings: vi.fn(async () => undefined),
   listAllBatchBundles: vi.fn(async () => []),
   listColdDepots: vi.fn(async () => []),
@@ -279,5 +281,147 @@ describe('workflow-validator, release-gate & webtrigger guards', () => {
     expect(res.deduplicated).toBe(true);
     expect(res.twgSynced).toBe(0);
     expect(mockUpdateBatchStatus).not.toHaveBeenCalled();
+  });
+
+  it('authenticates telemetry webtrigger against per-installation DB secret when env secret is unset', async () => {
+    delete process.env.SHELFLIFE_TELEMETRY_SECRET;
+    mockGetSetting.mockImplementation(async (key: string) =>
+      key === 'telemetry_ingest_secret' ? 'install-secret-value-123456' : null,
+    );
+
+    const res = await handleTelemetryWebtrigger({
+      method: 'POST',
+      headers: {
+        'content-type': ['application/json'],
+        'x-shelflife-secret': ['install-secret-value-123456'],
+      },
+      queryParameters: {},
+      path: '/',
+      body: JSON.stringify({ batchCode: 'NO-SUCH-BATCH', tempC: 11.4 }),
+    });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('handles graph:connector action=DELETED and ValidateConnectionResponse shape', async () => {
+    const { handleConnectorOnConnectionChange, handleConnectorValidateConnection } = await import(
+      '../handlers/connector'
+    );
+    mockSetSetting.mockClear();
+
+    const validation = await handleConnectorValidateConnection({
+      configProperties: { corridorLabel: 'FRA -> LOS' },
+    });
+    expect(validation).toEqual({
+      success: true,
+      message: 'ShelfLife Teamwork Graph connector validated.',
+    });
+
+    await handleConnectorOnConnectionChange({
+      action: 'DELETED',
+      connectionId: 'conn-123',
+    });
+    expect(mockSetSetting).toHaveBeenCalledWith('twg_connection_id', '');
+  });
+
+  it('parses Confluence SOP MKT ceiling and applies blast radius only to 2-8C batches', async () => {
+    const { parseSopMaxMktCeilingC } = await import('../services/jira-confluence');
+    const { applySopCeilingOverrideToSnapshot } = await import('../services/sop-sync');
+
+    const parsed = parseSopMaxMktCeilingC(
+      '<p>Maximum permitted cumulative MKT is <strong>6.5°C</strong> across all legs.</p>',
+    );
+    expect(parsed).toBe(6.5);
+
+    const updated = applySopCeilingOverrideToSnapshot(
+      {
+        pageId: '101',
+        isDirectSopPage: true,
+        sopMaxMktCeilingC: 8.0,
+        totalBatches: 2,
+        totalDoses: 52000,
+        totalValueUsd: 5040000,
+        updatedAtIso: '2026-12-08T00:00:00Z',
+        batches: [
+          {
+            batch: {
+              id: 'b1',
+              batchCode: 'VX-904',
+              productName: 'Insulin',
+              drugClass: 'insulin_2_8c',
+              doses: 40000,
+              valueUsd: 1840000,
+              jiraIssueKey: 'CLSD-6',
+              sopPageId: '101',
+              sopPageVersion: 1,
+              originHub: 'FRA',
+              destHub: 'LOS',
+              status: 'ACTIVE_TRANSIT',
+              createdAt: '2026-12-08T00:00:00Z',
+            },
+            thermalState: {
+              batchCode: 'VX-904',
+              drugClass: 'insulin_2_8c',
+              cumulativeMktC: 7.2,
+              sopMaxMktC: 8.0,
+              safeMinC: 2.0,
+              safeMaxC: 8.0,
+              latestTempC: 11.4,
+              latestLegMktC: 11.4,
+              totalDurationMins: 755,
+              budgetBurnedPct: 80,
+              remainingBudgetPct: 20,
+              spoilageCountdownMins: 65,
+              singleExcursionLooksSafe: true,
+              cumulativeBreached: false,
+              freezeDamaged: false,
+              riskLevel: 'CRITICAL',
+              legBreakdowns: [],
+            },
+          },
+          {
+            batch: {
+              id: 'b2',
+              batchCode: 'MR-208',
+              productName: 'mRNA',
+              drugClass: 'mrna_ultra_cold',
+              doses: 12000,
+              valueUsd: 3200000,
+              jiraIssueKey: null,
+              sopPageId: '101',
+              sopPageVersion: 1,
+              originHub: 'ZRH',
+              destHub: 'NBO',
+              status: 'ACTIVE_TRANSIT',
+              createdAt: '2026-12-08T00:00:00Z',
+            },
+            thermalState: {
+              batchCode: 'MR-208',
+              drugClass: 'mrna_ultra_cold',
+              cumulativeMktC: -62.0,
+              sopMaxMktC: -60.0,
+              safeMinC: -80.0,
+              safeMaxC: -60.0,
+              latestTempC: -65.0,
+              latestLegMktC: -65.0,
+              totalDurationMins: 530,
+              budgetBurnedPct: 40,
+              remainingBudgetPct: 60,
+              spoilageCountdownMins: null,
+              singleExcursionLooksSafe: false,
+              cumulativeBreached: false,
+              freezeDamaged: false,
+              riskLevel: 'WARNING',
+              legBreakdowns: [],
+            },
+          },
+        ],
+      },
+      6.5,
+    );
+
+    expect(updated.batches[0].thermalState.cumulativeBreached).toBe(true);
+    expect(updated.batches[0].thermalState.riskLevel).toBe('BREACHED');
+    expect(updated.batches[1].thermalState.sopMaxMktC).toBe(-60.0);
+    expect(updated.batches[1].thermalState.cumulativeBreached).toBe(false);
   });
 });

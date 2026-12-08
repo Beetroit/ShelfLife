@@ -438,4 +438,49 @@ describe('thermodynamics: multi-leg cumulative batch forensics', () => {
     expect(state.singleExcursionLooksSafe).toBe(true);
     expect(state.spoilageCountdownMins ?? 0).toBeGreaterThan(45);
   });
+
+  it('preserves per-event resolution in legBreakdowns and supports live SOP MKT ceiling overrides', () => {
+    const legs: TransitLegInput[] = [
+      {
+        legNumber: 1,
+        hubName: 'Frankfurt Apron',
+        carrier: 'AeroCryo Freight',
+        avgTempC: 9.0,
+        peakTempC: 9.5,
+        durationMins: 180,
+        startedAtIso: '2026-12-02T07:00:00.000Z',
+        endedAtIso: '2026-12-02T10:00:00.000Z',
+      },
+    ];
+    const events: TelemetryReadingInput[] = [
+      {
+        id: 'ev-1',
+        sensorId: 'REEFER-R42',
+        tempC: 5.0,
+        ambientC: 30,
+        durationMins: 30,
+        recordedAtIso: '2026-12-05T10:00:00.000Z',
+        location: 'Gate A',
+      },
+      {
+        id: 'ev-2',
+        sensorId: 'REEFER-R42',
+        tempC: 10.5,
+        ambientC: 36,
+        durationMins: 30,
+        recordedAtIso: '2026-12-05T11:00:00.000Z',
+        location: 'Gate B',
+      },
+    ];
+
+    const defaultState = calculateBatchThermalState('VX-904', insulin, legs, events);
+    expect(defaultState.legBreakdowns).toHaveLength(3);
+    expect(defaultState.legBreakdowns[1].hubName).toBe('Gate A');
+    expect(defaultState.legBreakdowns[2].hubName).toBe('Gate B');
+
+    const tightened = calculateBatchThermalState('VX-904', insulin, legs, events, 6.0);
+    expect(tightened.sopMaxMktC).toBe(6.0);
+    expect(tightened.cumulativeBreached).toBe(true);
+    expect(tightened.riskLevel).toBe('BREACHED');
+  });
 });
