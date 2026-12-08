@@ -1,10 +1,12 @@
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { WebTriggerRequest, WebTriggerResponse } from '@forge/api';
 import { calculateBatchThermalState, getDrugProfile } from '../core/thermodynamics';
 import type { BatchThermalState } from '../core/types';
 import {
   getBatchBundleByCodeOrIssue,
+  getSetting,
   insertTelemetryEventIdempotent,
+  setSetting,
   updateBatchStatusAndIssue,
 } from '../db/repository';
 import { addJiraComment } from '../services/jira-confluence';
@@ -33,6 +35,23 @@ export interface TelemetryIngestionResult {
 
 const MAX_TELEMETRY_BODY_BYTES = 16_384;
 const SIGNATURE_MAX_SKEW_SECONDS = 300;
+const TELEMETRY_SECRET_KEY = 'telemetry_ingest_secret';
+
+export async function ensureTelemetryIngestSecret(): Promise<string> {
+  const existing = (await getSetting(TELEMETRY_SECRET_KEY))?.trim();
+  if (existing && existing.length >= 16) {
+    return existing;
+  }
+  const generated = randomBytes(24).toString('hex');
+  await setSetting(TELEMETRY_SECRET_KEY, generated);
+  return generated;
+}
+
+export async function rotateTelemetryIngestSecret(): Promise<string> {
+  const generated = randomBytes(24).toString('hex');
+  await setSetting(TELEMETRY_SECRET_KEY, generated);
+  return generated;
+}
 
 function getAllowedCorsHeaders(): Record<string, string[]> {
   const allowedOrigin =
@@ -277,8 +296,10 @@ export async function handleTelemetryWebtrigger(
     return jsonResponse(405, { ok: false, error: 'Method not allowed; use POST.' });
   }
 
-  const configuredSecret = process.env.SHELFLIFE_TELEMETRY_SECRET?.trim();
-  if (!configuredSecret) {
+  const envSecret = process.env.SHELFLIFE_TELEMETRY_SECRET?.trim() || '';
+  const installSecret = (await getSetting(TELEMETRY_SECRET_KEY))?.trim() || '';
+  const validSecrets = [envSecret, installSecret].filter((s) => s.length > 0);
+  if (validSecrets.length === 0) {
     return jsonResponse(503, { ok: false, error: 'Telemetry webhook authentication is not configured.' });
   }
 
@@ -292,7 +313,7 @@ export async function handleTelemetryWebtrigger(
     return jsonResponse(415, { ok: false, error: 'Content-Type must be application/json.' });
   }
 
-  if (!verifyTelemetryAuth(request.headers, rawBody, configuredSecret)) {
+  if (!validSecrets.some((secret) => verifyTelemetryAuth(request.headers, rawBody, secret))) {
     return jsonResponse(401, { ok: false, error: 'Unauthorized telemetry caller.' });
   }
 

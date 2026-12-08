@@ -38,20 +38,25 @@ interface RovoActionPayload {
 function resolveBatchTarget(
   payload: RovoActionPayload,
   runtimeContext?: RovoRuntimeContext,
-): string {
-  const candidate =
+): string | null {
+  return (
     payload.batchCode?.trim() ||
     runtimeContext?.jira?.issueKey?.trim() ||
-    payload.context?.jira?.issueKey?.trim();
-  if (!candidate) {
-    throw new Error('batchCode (e.g. VX-904) or Jira issue context is required.');
-  }
-  return candidate;
+    payload.context?.jira?.issueKey?.trim() ||
+    null
+  );
 }
 
-async function authorizeBatchRead(issueKey: string | null): Promise<void> {
-  if (issueKey) {
+async function authorizeBatchRead(issueKey: string | null): Promise<string | null> {
+  if (!issueKey) return null;
+  try {
     await assertIssueAccess(issueKey, 'BROWSE_PROJECTS');
+    return null;
+  } catch (err: unknown) {
+    if (err instanceof AuthorizationError) {
+      return err.message;
+    }
+    throw err;
   }
 }
 
@@ -60,6 +65,9 @@ export async function handleGetBatchThermalState(
   runtimeContext?: RovoRuntimeContext,
 ): Promise<Record<string, unknown>> {
   const target = resolveBatchTarget(payload, runtimeContext);
+  if (!target) {
+    return { ok: false, error: 'batchCode (e.g. VX-904) or Jira issue context is required.' };
+  }
   const bundle = await getBatchBundleByCodeOrIssue(target);
   if (!bundle) {
     return {
@@ -67,7 +75,8 @@ export async function handleGetBatchThermalState(
       error: `Batch or issue "${target}" not found. Run "Launch Demo Crisis World" in ShelfLife Command Tower first.`,
     };
   }
-  await authorizeBatchRead(bundle.batch.jiraIssueKey);
+  const authError = await authorizeBatchRead(bundle.batch.jiraIssueKey);
+  if (authError) return { ok: false, error: authError };
 
   const profile = getDrugProfile(bundle.batch.drugClass);
   const thermalState = calculateBatchThermalState(
@@ -106,19 +115,23 @@ export async function handleSimulateDelayImpact(
   const rawCode = payload.batchCode?.trim() ?? '';
   if (rawCode.toUpperCase() === 'ALL') {
     const bundles = await listAllBatchBundles();
-    const accessibleBundles = [];
-    for (const bundle of bundles) {
-      if (!bundle.batch.jiraIssueKey) {
-        accessibleBundles.push(bundle);
-        continue;
-      }
-      try {
-        await assertIssueAccess(bundle.batch.jiraIssueKey, 'BROWSE_PROJECTS');
-        accessibleBundles.push(bundle);
-      } catch {
-        // Omit batches the caller is not permitted to view
-      }
-    }
+    const uniqueIssueKeys = Array.from(
+      new Set(bundles.map((b) => b.batch.jiraIssueKey).filter((k): k is string => Boolean(k))),
+    );
+    const accessEntries = await Promise.all(
+      uniqueIssueKeys.map(async (key) => {
+        try {
+          await assertIssueAccess(key, 'BROWSE_PROJECTS');
+          return [key, true] as const;
+        } catch {
+          return [key, false] as const;
+        }
+      }),
+    );
+    const allowedIssueSet = new Set(accessEntries.filter(([, ok]) => ok).map(([key]) => key));
+    const accessibleBundles = bundles.filter(
+      (b) => !b.batch.jiraIssueKey || allowedIssueSet.has(b.batch.jiraIssueKey),
+    );
     const simulations = accessibleBundles.map(({ batch, legs, events }) => {
       const profile = getDrugProfile(batch.drugClass);
       const before = calculateBatchThermalState(batch.batchCode, profile, legs, events);
@@ -155,11 +168,15 @@ export async function handleSimulateDelayImpact(
   }
 
   const target = resolveBatchTarget(payload, runtimeContext);
+  if (!target) {
+    return { ok: false, error: 'batchCode (e.g. VX-904) or Jira issue context is required.' };
+  }
   const bundle = await getBatchBundleByCodeOrIssue(target);
   if (!bundle) {
     return { ok: false, error: `Batch "${target}" not found.` };
   }
-  await authorizeBatchRead(bundle.batch.jiraIssueKey);
+  const authError = await authorizeBatchRead(bundle.batch.jiraIssueKey);
+  if (authError) return { ok: false, error: authError };
   const profile = getDrugProfile(bundle.batch.drugClass);
   const before = calculateBatchThermalState(
     bundle.batch.batchCode,
@@ -192,11 +209,15 @@ export async function handleGetSopAndStakeholders(
   runtimeContext?: RovoRuntimeContext,
 ): Promise<Record<string, unknown>> {
   const target = resolveBatchTarget(payload, runtimeContext);
+  if (!target) {
+    return { ok: false, error: 'batchCode (e.g. VX-904) or Jira issue context is required.' };
+  }
   const bundle = await getBatchBundleByCodeOrIssue(target);
   if (!bundle) {
     return { ok: false, error: `Batch "${target}" not found.` };
   }
-  await authorizeBatchRead(bundle.batch.jiraIssueKey);
+  const authError = await authorizeBatchRead(bundle.batch.jiraIssueKey);
+  if (authError) return { ok: false, error: authError };
 
   const callerAccountId = runtimeContext?.accountId ?? payload.context?.accountId;
   const stakeholders = await getConnectedStakeholders({
@@ -220,6 +241,9 @@ export async function handleRankRescueOptions(
   runtimeContext?: RovoRuntimeContext,
 ): Promise<Record<string, unknown>> {
   const target = resolveBatchTarget(payload, runtimeContext);
+  if (!target) {
+    return { ok: false, error: 'batchCode (e.g. VX-904) or Jira issue context is required.' };
+  }
   const [bundle, depots] = await Promise.all([
     getBatchBundleByCodeOrIssue(target),
     listColdDepots(),
@@ -227,7 +251,8 @@ export async function handleRankRescueOptions(
   if (!bundle) {
     return { ok: false, error: `Batch "${target}" not found.` };
   }
-  await authorizeBatchRead(bundle.batch.jiraIssueKey);
+  const authError = await authorizeBatchRead(bundle.batch.jiraIssueKey);
+  if (authError) return { ok: false, error: authError };
 
   const profile = getDrugProfile(bundle.batch.drugClass);
   const thermalState = calculateBatchThermalState(
@@ -260,8 +285,12 @@ export async function handleCheckReleaseGate(
   runtimeContext?: RovoRuntimeContext,
 ): Promise<Record<string, unknown>> {
   const target = resolveBatchTarget(payload, runtimeContext);
+  if (!target) {
+    return { ok: false, error: 'batchCode (e.g. VX-904) or Jira issue context is required.' };
+  }
   const evaluation = await evaluateReleaseGate(target);
-  await authorizeBatchRead(evaluation.jiraIssueKey);
+  const authError = await authorizeBatchRead(evaluation.jiraIssueKey);
+  if (authError) return { ok: false, error: authError };
   return {
     ok: true,
     ...evaluation,
@@ -273,6 +302,9 @@ export async function handleRecordQpDisposition(
   runtimeContext?: RovoRuntimeContext,
 ): Promise<Record<string, unknown>> {
   const target = resolveBatchTarget(payload, runtimeContext);
+  if (!target) {
+    return { ok: false, error: 'batchCode (e.g. VX-904) or Jira issue context is required.' };
+  }
   const normalizedDecision = (payload.decision ?? '').trim().toUpperCase();
   if (
     normalizedDecision !== 'REROUTE' &&

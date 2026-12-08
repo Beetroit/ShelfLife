@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
@@ -13,10 +15,17 @@ const FORGE_BRIDGE_MAP_RAW = (process.env.FORGE_BRIDGE_MAP_JSON ?? '').trim();
 const FORGE_ALLOW_SINGLE_TENANT_FALLBACK =
   process.env.FORGE_ALLOW_SINGLE_TENANT_FALLBACK === 'true';
 const FORGE_BRIDGE_SECRET = (process.env.SHELFLIFE_A2A_SECRET ?? '').trim();
+const BRIDGE_STORE_PATH = (process.env.BRIDGE_STORE_PATH ?? '/tmp/shelflife-bridges.json').trim();
 const JWKS_URL =
   process.env.FORGE_JWKS_URL ??
   'https://forge.cdn.prod.atlassian-dev.net/.well-known/jwks.json';
 const MAX_JSON_RPC_BYTES = 65_536;
+
+interface TenantBridgeEntry {
+  bridgeUrl: string;
+  bridgeSecret: string;
+  updatedAt: string;
+}
 
 interface ForgeTokenPayload extends jose.JWTPayload {
   app?: { id?: string; installationId?: string };
@@ -50,24 +59,68 @@ function parseBridgeMap(rawJson: string): Map<string, string> {
 }
 
 const TENANT_BRIDGE_MAP = parseBridgeMap(FORGE_BRIDGE_MAP_RAW);
+const dynamicTenantBridges = new Map<string, TenantBridgeEntry>();
 
-function resolveTenantBridgeUrl(payload: ForgeTokenPayload): string | null {
+function loadPersistedBridges(): void {
+  if (!BRIDGE_STORE_PATH || !existsSync(BRIDGE_STORE_PATH)) return;
+  try {
+    const raw = readFileSync(BRIDGE_STORE_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, TenantBridgeEntry>;
+    for (const [key, entry] of Object.entries(parsed)) {
+      if (
+        entry &&
+        typeof entry.bridgeUrl === 'string' &&
+        typeof entry.bridgeSecret === 'string' &&
+        isAllowedForgeBridgeUrl(entry.bridgeUrl) &&
+        entry.bridgeSecret.length >= 16
+      ) {
+        dynamicTenantBridges.set(key, entry);
+      }
+    }
+  } catch (err: unknown) {
+    console.warn('Could not load persisted bridge registrations:', err);
+  }
+}
+
+function savePersistedBridges(): void {
+  if (!BRIDGE_STORE_PATH) return;
+  try {
+    mkdirSync(dirname(BRIDGE_STORE_PATH), { recursive: true });
+    const serialized = JSON.stringify(Object.fromEntries(dynamicTenantBridges.entries()));
+    writeFileSync(BRIDGE_STORE_PATH, serialized, 'utf8');
+  } catch (err: unknown) {
+    console.warn('Could not persist bridge registrations:', err);
+  }
+}
+
+loadPersistedBridges();
+
+function resolveTenantBridge(
+  payload: ForgeTokenPayload,
+): { bridgeUrl: string; bridgeSecret: string } | null {
   const tenantIds = [
     payload.context?.cloudId,
     payload.app?.installationId,
   ].filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
 
   for (const tid of tenantIds) {
+    const dynamic = dynamicTenantBridges.get(tid);
+    if (dynamic) {
+      return { bridgeUrl: dynamic.bridgeUrl, bridgeSecret: dynamic.bridgeSecret };
+    }
     const mapped = TENANT_BRIDGE_MAP.get(tid);
-    if (mapped) return mapped;
+    if (mapped && FORGE_BRIDGE_SECRET) {
+      return { bridgeUrl: mapped, bridgeSecret: FORGE_BRIDGE_SECRET };
+    }
   }
 
   if (
     FORGE_ALLOW_SINGLE_TENANT_FALLBACK &&
     FORGE_BRIDGE_URL &&
+    FORGE_BRIDGE_SECRET &&
     isAllowedForgeBridgeUrl(FORGE_BRIDGE_URL)
   ) {
-    return FORGE_BRIDGE_URL;
+    return { bridgeUrl: FORGE_BRIDGE_URL, bridgeSecret: FORGE_BRIDGE_SECRET };
   }
   return null;
 }
@@ -195,16 +248,16 @@ function extractMessageText(params: JsonRpcRequest['params']): string {
 
 async function fetchDeterministicForensics(
   messageText: string,
-  bridgeUrl: string | null,
+  bridge: { bridgeUrl: string; bridgeSecret: string } | null,
 ): Promise<BridgeResponse | null> {
-  if (!bridgeUrl || !FORGE_BRIDGE_SECRET) {
+  if (!bridge?.bridgeUrl || !bridge?.bridgeSecret) {
     return null;
   }
-  const res = await fetch(bridgeUrl, {
+  const res = await fetch(bridge.bridgeUrl, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'x-shelflife-secret': FORGE_BRIDGE_SECRET,
+      'x-shelflife-secret': bridge.bridgeSecret,
     },
     body: JSON.stringify({ messageText }),
     signal: AbortSignal.timeout(8000),
@@ -292,6 +345,51 @@ const agentCard = {
 app.get('/.well-known/agent.json', (c) => c.json(agentCard));
 app.get('/.well-known/agent-card.json', (c) => c.json(agentCard));
 
+app.post('/a2a/register-bridge', async (c) => {
+  let tokenPayload: ForgeTokenPayload;
+  try {
+    tokenPayload = await verifyForgeInvocationToken(c.req.header('authorization'));
+  } catch (err: unknown) {
+    console.warn('Forge FIT verification failed on register-bridge:', err instanceof Error ? err.message : err);
+    return c.json({ ok: false, error: 'Unauthorized' }, 401);
+  }
+
+  let body: { bridgeUrl?: string; bridgeSecret?: string };
+  try {
+    body = (await c.req.json()) as { bridgeUrl?: string; bridgeSecret?: string };
+  } catch {
+    return c.json({ ok: false, error: 'Invalid JSON' }, 400);
+  }
+
+  const bridgeUrl = body.bridgeUrl?.trim() ?? '';
+  const bridgeSecret = body.bridgeSecret?.trim() ?? '';
+  if (!isAllowedForgeBridgeUrl(bridgeUrl)) {
+    return c.json({ ok: false, error: 'Invalid bridgeUrl' }, 400);
+  }
+  if (bridgeSecret.length < 16 || bridgeSecret.length > 256) {
+    return c.json({ ok: false, error: 'Invalid bridgeSecret' }, 400);
+  }
+
+  const keys = [
+    tokenPayload.context?.cloudId,
+    tokenPayload.app?.installationId,
+  ].filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+  if (keys.length === 0) {
+    return c.json({ ok: false, error: 'Missing tenant context in token' }, 400);
+  }
+
+  const entry: TenantBridgeEntry = {
+    bridgeUrl,
+    bridgeSecret,
+    updatedAt: new Date().toISOString(),
+  };
+  for (const k of keys) {
+    dynamicTenantBridges.set(k.trim(), entry);
+  }
+  savePersistedBridges();
+  return c.json({ ok: true, registeredKeys: keys });
+});
+
 app.post('/a2a/json-rpc', async (c) => {
   let tokenPayload: ForgeTokenPayload;
   try {
@@ -311,15 +409,15 @@ app.post('/a2a/json-rpc', async (c) => {
     );
   }
 
-  const tenantBridgeUrl = resolveTenantBridgeUrl(tokenPayload);
-  if (!tenantBridgeUrl) {
+  const tenantBridge = resolveTenantBridge(tokenPayload);
+  if (!tenantBridge) {
     return c.json(
       {
         jsonrpc: '2.0',
         id: null,
         error: {
           code: -32003,
-          message: 'Tenant bridge mapping not configured.',
+          message: 'Tenant bridge not registered yet. Run Launch Demo Crisis World in ShelfLife Command Tower.',
         },
       },
       403,
@@ -382,7 +480,7 @@ app.post('/a2a/json-rpc', async (c) => {
 
       let forensics: BridgeResponse | null = null;
       try {
-        forensics = await fetchDeterministicForensics(messageText, tenantBridgeUrl);
+        forensics = await fetchDeterministicForensics(messageText, tenantBridge);
       } catch (err: unknown) {
         console.warn('Forge bridge fetch failed:', err);
       }
@@ -434,7 +532,7 @@ app.post('/a2a/json-rpc', async (c) => {
 
   let forensics: BridgeResponse | null = null;
   try {
-    forensics = await fetchDeterministicForensics(messageText, tenantBridgeUrl);
+    forensics = await fetchDeterministicForensics(messageText, tenantBridge);
   } catch (err: unknown) {
     console.warn('Forge bridge fetch failed:', err);
   }

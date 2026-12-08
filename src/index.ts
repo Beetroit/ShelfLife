@@ -12,8 +12,11 @@ import {
   handleRecordQpDisposition,
   handleSimulateDelayImpact,
 } from './handlers/rovo-actions';
-import { handleTelemetryWebtrigger } from './handlers/webtrigger';
-import { handleA2aBridgeWebtrigger } from './handlers/a2a-bridge';
+import { ensureTelemetryIngestSecret, handleTelemetryWebtrigger } from './handlers/webtrigger';
+import {
+  handleA2aBridgeWebtrigger,
+  registerA2aBridgeWithRemote,
+} from './handlers/a2a-bridge';
 import {
   handleReleaseGuardTrigger,
   handleWorkflowValidator,
@@ -22,6 +25,10 @@ import {
 export const resolver = uiResolver;
 export const lifecycleTrigger = async (): Promise<void> => {
   await runDatabaseMigrations();
+  await Promise.allSettled([
+    ensureTelemetryIngestSecret(),
+    registerA2aBridgeWithRemote(),
+  ]);
 };
 export const workflowValidator = handleWorkflowValidator;
 export const releaseGuardTrigger = handleReleaseGuardTrigger;

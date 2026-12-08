@@ -22,13 +22,17 @@ interface JiraIssueResponse {
   key: string;
   fields?: {
     summary?: string;
-    status?: { name?: string };
+    status?: { name?: string; statusCategory?: { key?: string } };
     labels?: string[];
   };
 }
 
 interface JiraTransitionsResponse {
-  transitions?: Array<{ id: string; name: string; to?: { name?: string } }>;
+  transitions?: Array<{
+    id: string;
+    name: string;
+    to?: { name?: string; statusCategory?: { key?: string } };
+  }>;
 }
 
 interface ConfluenceSpacesResponse {
@@ -233,7 +237,12 @@ export async function rollbackJiraStatusIfPossible(
             (t.to?.name ?? t.name).toLowerCase() === preferredTargetStatus.toLowerCase(),
           )
         : undefined) ??
-      transitions.find((t) => /in progress|review|hold|quarantine|open|to do/i.test(t.to?.name ?? t.name));
+      transitions.find((t) =>
+        /in progress|review|hold|quarantine|open|to do|backlog|selected/i.test(t.to?.name ?? t.name),
+      ) ??
+      transitions.find(
+        (t) => Boolean(t.to?.statusCategory?.key) && t.to?.statusCategory?.key !== 'done',
+      );
 
     if (!target) return false;
 

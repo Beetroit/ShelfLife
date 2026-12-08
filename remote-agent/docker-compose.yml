@@ -6,6 +6,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    volumes:
+      - shelflife_bridge_data:/data
     cap_drop:
       - ALL
     security_opt:
@@ -20,9 +22,13 @@ services:
       FORGE_BRIDGE_MAP_JSON: "${FORGE_BRIDGE_MAP_JSON:-}"
       FORGE_BRIDGE_URL: "${FORGE_BRIDGE_URL:-}"
       FORGE_ALLOW_SINGLE_TENANT_FALLBACK: "${FORGE_ALLOW_SINGLE_TENANT_FALLBACK:-false}"
-      SHELFLIFE_A2A_SECRET: "${SHELFLIFE_A2A_SECRET}"
+      BRIDGE_STORE_PATH: "/data/bridges.json"
+      SHELFLIFE_A2A_SECRET: "${SHELFLIFE_A2A_SECRET:-}"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3
+
+volumes:
+  shelflife_bridge_data:

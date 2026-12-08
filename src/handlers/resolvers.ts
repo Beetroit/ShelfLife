@@ -26,7 +26,12 @@ import {
   getConnectedStakeholders,
   syncBatchesAndDepotsToTwg,
 } from '../services/teamwork-graph';
-import { ingestTelemetryEvent } from './webtrigger';
+import { registerA2aBridgeWithRemote } from './a2a-bridge';
+import {
+  ensureTelemetryIngestSecret,
+  ingestTelemetryEvent,
+  rotateTelemetryIngestSecret,
+} from './webtrigger';
 
 const uiResolver = new Resolver();
 
@@ -46,20 +51,54 @@ async function getSafeWebtriggerUrl(): Promise<string | null> {
   }
 }
 
-async function buildDashboardPayload(isAdmin: boolean) {
-  const [bundles, depots, webtriggerUrl, settings] = await Promise.all([
+async function filterAccessibleBundles(
+  bundles: Awaited<ReturnType<typeof listAllBatchBundles>>,
+  isAdmin: boolean,
+  hasUserContext: boolean,
+) {
+  if (isAdmin || !hasUserContext) {
+    return bundles;
+  }
+  const uniqueKeys = Array.from(
+    new Set(bundles.map((b) => b.batch.jiraIssueKey).filter((k): k is string => Boolean(k))),
+  );
+  if (uniqueKeys.length === 0) {
+    return bundles;
+  }
+  const checks = await Promise.all(
+    uniqueKeys.map(async (key) => {
+      try {
+        await assertIssueAccess(key, 'BROWSE_PROJECTS');
+        return [key, true] as const;
+      } catch {
+        return [key, false] as const;
+      }
+    }),
+  );
+  const allowed = new Set(checks.filter(([, ok]) => ok).map(([k]) => k));
+  return bundles.filter((b) => !b.batch.jiraIssueKey || allowed.has(b.batch.jiraIssueKey));
+}
+
+async function buildDashboardPayload(isAdmin: boolean, hasUserContext = true) {
+  const [rawBundles, depots, webtriggerUrl, telemetrySecret, settings] = await Promise.all([
     listAllBatchBundles(),
     listColdDepots(),
     isAdmin ? getSafeWebtriggerUrl() : Promise.resolve(null),
-    getSettings(['sop_page_id', 'sop_page_title', 'site_base_url']),
+    isAdmin ? ensureTelemetryIngestSecret() : Promise.resolve(null),
+    getSettings([
+      'sop_page_id',
+      'sop_page_title',
+      'site_base_url',
+      'twg_connection_id',
+      'qp_group_name',
+      'qp_account_ids',
+    ]),
   ]);
+  const bundles = await filterAccessibleBundles(rawBundles, isAdmin, hasUserContext);
   const sopPageId = settings.sop_page_id;
   const sopPageTitle = settings.sop_page_title;
   const siteBaseUrl = settings.site_base_url;
-  const allDispositions = bundles
-    .flatMap((b) => b.dispositions)
-    .sort((a, b) => a.timestampIso.localeCompare(b.timestampIso) || a.id.localeCompare(b.id));
-
+  const allDispositions = await listAllDispositionsChronological();
   const ledgerVerification = verifyLedgerChain(allDispositions);
 
   const enrichedBatches = bundles.map(({ batch, legs, events, dispositions }) => {
@@ -107,6 +146,10 @@ async function buildDashboardPayload(isAdmin: boolean) {
     dispositions: allDispositions,
     ledgerVerification,
     webtriggerUrl,
+    telemetrySecret,
+    twgConnected: Boolean(settings.twg_connection_id?.trim()),
+    qpGroupName: settings.qp_group_name?.trim() || 'shelflife-qp',
+    qpAccountIds: settings.qp_account_ids?.trim() || '',
     sopPageId,
     sopPageTitle,
     siteBaseUrl,
@@ -117,33 +160,45 @@ uiResolver.define('healthCheck', async () => {
   return { ok: true, service: 'shelflife' };
 });
 
-uiResolver.define('getDashboardState', async () => {
+uiResolver.define('getDashboardState', async (req) => {
+  const ctx = (req.context ?? {}) as ResolverContext;
   const isAdmin = await isCallerJiraAdmin();
-  return buildDashboardPayload(isAdmin);
+  return buildDashboardPayload(isAdmin, Boolean(ctx.accountId));
+});
+
+uiResolver.define('rotateTelemetrySecret', async (req) => {
+  const ctx = (req.context ?? {}) as ResolverContext;
+  await assertAdminAuthorized(ctx.accountId);
+  const telemetrySecret = await rotateTelemetryIngestSecret();
+  return { ok: true, telemetrySecret };
 });
 
 uiResolver.define('launchDemoCrisisWorld', async (req) => {
   const ctx = (req.context ?? {}) as ResolverContext;
   const admin = await assertAdminAuthorized(ctx.accountId);
-  const seedResult = await seedDemoCrisisWorld(
-    async (batches, depots, siteBaseUrl) => {
-      return syncBatchesAndDepotsToTwg(
-        batches.map((b) => {
-          const profile = getDrugProfile(b.drugClass);
-          return {
-            batch: b,
-            riskLabel: b.status,
-            summaryText: `Batch ${b.batchCode} (${b.productName}) ${b.originHub}->${b.destHub}, ${b.doses} doses ($${b.valueUsd}), ${profile.sopCode} ${profile.sopSection}.`,
-          };
-        }),
-        depots,
-        siteBaseUrl,
-      );
-    },
-    admin.accountId,
-  );
+  const [seedResult] = await Promise.all([
+    seedDemoCrisisWorld(
+      async (batches, depots, siteBaseUrl) => {
+        return syncBatchesAndDepotsToTwg(
+          batches.map((b) => {
+            const profile = getDrugProfile(b.drugClass);
+            return {
+              batch: b,
+              riskLabel: b.status,
+              summaryText: `Batch ${b.batchCode} (${b.productName}) ${b.originHub}->${b.destHub}, ${b.doses} doses ($${b.valueUsd}), ${profile.sopCode} ${profile.sopSection}.`,
+            };
+          }),
+          depots,
+          siteBaseUrl,
+        );
+      },
+      admin.accountId,
+    ),
+    ensureTelemetryIngestSecret(),
+    registerA2aBridgeWithRemote(),
+  ]);
 
-  const dashboard = await buildDashboardPayload(true);
+  const dashboard = await buildDashboardPayload(true, Boolean(ctx.accountId));
   return {
     ...dashboard,
     seedResult,

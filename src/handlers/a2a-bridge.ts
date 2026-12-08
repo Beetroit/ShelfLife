@@ -1,17 +1,50 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
-import type { WebTriggerRequest, WebTriggerResponse } from '@forge/api';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { invokeRemote, webTrigger, type WebTriggerRequest, type WebTriggerResponse } from '@forge/api';
 import { rankRescueOptions } from '../core/rescue-optimizer';
 import { calculateBatchThermalState, getDrugProfile } from '../core/thermodynamics';
 import {
   getBatchBundleByCodeOrIssue,
+  getSetting,
   listAllBatchBundles,
   listAllDispositionsChronological,
   listColdDepots,
+  setSetting,
 } from '../db/repository';
 import { evaluateReleaseGateFromData } from '../services/release-gate';
 import { getConnectedStakeholders } from '../services/teamwork-graph';
 
 const MAX_BRIDGE_BODY_BYTES = 32_768;
+const A2A_SECRET_KEY = 'a2a_bridge_secret';
+
+export async function ensureA2aBridgeSecret(): Promise<string> {
+  const existing = (await getSetting(A2A_SECRET_KEY))?.trim();
+  if (existing && existing.length >= 16) {
+    return existing;
+  }
+  const generated = randomBytes(24).toString('hex');
+  await setSetting(A2A_SECRET_KEY, generated);
+  return generated;
+}
+
+export async function registerA2aBridgeWithRemote(): Promise<boolean> {
+  try {
+    const [bridgeUrl, bridgeSecret] = await Promise.all([
+      webTrigger.getUrl('a2a-bridge-wt'),
+      ensureA2aBridgeSecret(),
+    ]);
+    if (!bridgeUrl) return false;
+    const res = await invokeRemote('shelflife-agent', {
+      path: '/a2a/register-bridge',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bridgeUrl, bridgeSecret }),
+    });
+    return res.ok;
+  } catch (err: unknown) {
+    console.warn('A2A remote bridge registration skipped:', err);
+    return false;
+  }
+}
 
 function getHeaderCaseInsensitive(
   headers: Record<string, string[]> | undefined,
@@ -53,8 +86,10 @@ export async function handleA2aBridgeWebtrigger(
     };
   }
 
-  const configuredSecret = process.env.SHELFLIFE_A2A_SECRET?.trim();
-  if (!configuredSecret) {
+  const envSecret = process.env.SHELFLIFE_A2A_SECRET?.trim() || '';
+  const installSecret = (await getSetting(A2A_SECRET_KEY))?.trim() || '';
+  const validSecrets = [envSecret, installSecret].filter((s) => s.length > 0);
+  if (validSecrets.length === 0) {
     return {
       statusCode: 503,
       headers: { 'Content-Type': ['application/json'] },
@@ -63,7 +98,7 @@ export async function handleA2aBridgeWebtrigger(
   }
 
   const headerVal = getHeaderCaseInsensitive(request.headers, 'x-shelflife-secret')?.trim();
-  if (!safeSecretMatches(headerVal, configuredSecret)) {
+  if (!validSecrets.some((secret) => safeSecretMatches(headerVal, secret))) {
     return {
       statusCode: 401,
       headers: { 'Content-Type': ['application/json'] },
