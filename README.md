@@ -35,7 +35,7 @@ Built on **USP `<1079>` Arrhenius Mean Kinetic Temperature (MKT)** physics ($\De
    - Creates 4 shipments (`VX-904`, `MR-208`, `VC-511`, `BL-772`), 3 backup cold depots, Confluence `SOP-COLD-104`, linked Jira incidents, and a unique per-installation telemetry secret.
 3. **Send Live External Telemetry:**
    - Copy the **Telemetry Secret** from the Command Tower footer and click **Open `shelflife.ckellz.dev` Simulator ↗** (prefills `?webhook=...&batch=...`).
-   - Paste the secret and click **Simulate Compressor Failure (+11.4°C)** to see `VX-904` drop into `CRITICAL` and post a Jira alert.
+   - Paste the secret and click **Inject Compressor Fault (+11.4°C)** to see `VX-904` drop into `CRITICAL` and post a Jira alert.
 4. **Verify Release Gate Blocking:** Drag breached `VC-511` to **Done** on the Jira board — ShelfLife reverts the transition, applies `shelflife-release-blocked`, and posts the compliance breach comment.
 5. **Sign QP Disposition & Seal Certificate:**
    - Open `VX-904`'s **Thermal Heartbeat** panel, expand **Show USP `<1079>` Math Proof**, and click **Authorize Lagos PharmaVault B** (available to Jira Admins or users in `shelflife-qp` / Command Tower's QP roster).

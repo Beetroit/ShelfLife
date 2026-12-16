@@ -12,3 +12,5 @@ remote-agent/pnpm-lock.yaml
 ROADMAP.md
 project_state.md
 .*
+video-studio/
+video-prompts.json
